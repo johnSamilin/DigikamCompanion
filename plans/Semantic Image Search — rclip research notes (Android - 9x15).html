@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Semantic Image Search — rclip research notes (Android / 9x15)</title>
+
+  <style>
+    body { max-width: 60em; margin: 2em auto; padding: 0 1em; line-height: 1.55; font-family: Georgia, 'Times New Roman', serif; color: #1a1a1a; }
+    h1, h2, h3, h4 { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; line-height: 1.25; }
+    table { border-collapse: collapse; margin: 1em 0; display: block; overflow-x: auto; }
+    th, td { border: 1px solid rgba(120,120,120,.45); padding: 4px 9px; text-align: left; vertical-align: top; }
+    th { background: rgba(120,120,120,.12); }
+    pre { background: rgba(120,120,120,.09); border: 1px solid rgba(120,120,120,.25); padding: 10px 12px; overflow-x: auto; border-radius: 4px; }
+    code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: .9em; }
+    :not(pre) > code { background: rgba(120,120,120,.12); padding: 1px 4px; border-radius: 3px; }
+    blockquote { border-left: 3px solid rgba(120,120,120,.5); margin-left: 0; padding-left: 1em; color: #555; }
+    hr { border: none; border-top: 1px solid rgba(120,120,120,.4); margin: 2em 0; }
+    a { color: #14539a; }
+  </style>
+</head>
+<body>
+  <h1>Semantic Image Search — rclip research notes (Android / 9x15)</h1>
+<p><strong>Status:</strong> feasibility study, no implementation decision yet. Resumed from an analysis of
+<a href="https://github.com/yurijmikhalevich/rclip">rclip</a> v4.1.3 (MIT) on 2026-11-19. English by
+request; relates to the desktop scope in <a href="9x15%20Multiplatform%20Build%20Plan.html">9x15 Multiplatform Build Plan</a>.</p>
+<h2>How rclip works (verified in source)</h2>
+<ul>
+<li>Pipeline: CLIP embeddings + per-directory SQLite index + brute-force cosine similarity.
+No server; no torch at runtime (torch/open_clip are dev-only, for model export).</li>
+<li>Model: OpenCLIP <code>ViT-B-32-256</code> checkpoint <code>datacomp_s34b_b86k</code>
+(= <code>laion/CLIP-ViT-B-32-256x256-DataComp-s34B-b86K</code>, trained on DataComp-1B), 512-dim
+embeddings, 256px input. Exported to ONNX + Core ML, hosted at
+HF <code>yurijmikhalevich/rclip-models</code>. Older rclip used <code>ViT-B-32-quickgelu</code>/OpenAI weights;
+index DB version 4 switched to DataComp (see <code>rclip/db.py</code> migration — version bump
+forces a full re-index).</li>
+<li>Runtime: ONNX Runtime CPUExecutionProvider (Linux/Windows); Core ML with
+<code>ComputeUnit.ALL</code> for the visual index encoder on macOS (hence Apple-Silicon-only support).
+Telemetry explicitly disabled (<code>ORT_DISABLE_TELEMETRY=1</code> before importing onnxruntime).</li>
+<li>Index (SQLite): <code>images(id, deleted, filepath UNIQUE, modified_at, size, vector BLOB, hash)</code>,
+~2.2 KB per image; <code>hash</code> = SHA-256 of first 1 MB + last 1 KB for rename/duplicate detection.
+Incremental updates via mtime+size. Mixing text/image queries is vector arithmetic
+(<code>+</code>/<code>-</code> with <code>2:weight</code> prefixes) on L2-normalized vectors.</li>
+<li>&quot;Fully local&quot; is accurate with three caveats: one-time model download from Hugging Face on
+first run (cache paths configurable via <code>RCLIP_DATADIR</code> / <code>RCLIP_MODEL_CACHE_DIR</code>);
+image-URL queries are downloaded (50 MB cap); the TUI can download a result image.
+Photos and embeddings never leave the machine.</li>
+<li>Quality expectation: typical DataComp ViT-B/32 — good at objects, scenes, gross attributes;
+weak at counting, in-image text, fine distinctions. Scores (~0.25–0.3 = good match) are
+only comparable within one query.</li>
+</ul>
+<h2>Model artifact sizes (fp32, checked via HF API)</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>visual.onnx</code></td>
+<td>351.8 MB</td>
+</tr>
+<tr>
+<td><code>textual.onnx</code></td>
+<td>254.3 MB</td>
+</tr>
+<tr>
+<td><code>bpe_simple_vocab_16e6.txt.gz</code></td>
+<td>~1.3 MB</td>
+</tr>
+<tr>
+<td><code>visual.mlpackage</code></td>
+<td>Core ML, macOS only</td>
+</tr>
+</tbody>
+</table>
+<p>fp16/int8 quantization roughly halves/quarters these; an int8 text encoder at 60–90 MB is
+realistic for phone delivery.</p>
+<h2>Integration options for 9x15 (Digikam DB + Syncthing pipeline)</h2>
+<h3>Option A — desktop indexes, phone searches (recommended starting point)</h3>
+<ol>
+<li>Python script on the desktop (reuse rclip's ONNX artifacts or read its SQLite index)
+exports 512-dim vectors keyed by <strong><code>images.id</code> from <code>digikam4.db</code></strong> — never by absolute
+paths (server paths vs SAF URIs on Android will never match; digikam ids are stable and
+already used in <code>DigikamLibrary.kt</code>). It can index digikam 256px thumbnails: the model
+input is 256×256, so quality loss is minimal and indexing is far faster than decoding
+originals.</li>
+<li>The index travels to the phone via the existing Syncthing pipeline
+(~2 KB/photo → 50k photos ≈ 100 MB; trivial for Syncthing).</li>
+<li>The phone runs only the <strong>text encoder</strong> (quantized) + a Kotlin port of rclip's
+<code>SimpleTokenizer</code> (~150 LOC plain BPE merge) + a cosine scan; results merge into the
+existing tag/album filtering.</li>
+</ol>
+<ul>
+<li>Pros: same embedding space as desktop rclip (comparable scores, thresholds portable);
+zero phone indexing cost; no HEIC/RAW decoding pain on Android.</li>
+<li>Con: no image-to-image search on the phone (that needs the visual encoder).</li>
+<li>Pairs well with the multiplatform plan: the same sidecar index works on the Ubuntu desktop
+target, where the app already reads <code>digikam4.db</code> and photos by absolute path.</li>
+</ul>
+<h3>Option B — fully on-device</h3>
+<ul>
+<li>ONNX Runtime Mobile (<code>com.microsoft.onnxruntime:onnxruntime-android</code>; current minSdk 26 is
+fine) + a WorkManager incremental indexer over the synced folder.</li>
+<li>Prefer <strong>Apple MobileCLIP2 S/B</strong> (ONNX export from <code>apple/ml-mobileclip</code>, tens of MB,
+near ViT-B/32 quality, 2–4× faster) over rclip's fp32 visual model. ~30–80 ms/image on
+SD 8-gen → indexing 50k photos takes 30–60 minutes once, then incremental.</li>
+<li>Pros: self-contained; enables image-to-image (&quot;similar photos&quot;).</li>
+<li>Con: different embedding space — incompatible with desktop rclip and with any precomputed
+index; re-index required per model choice.</li>
+</ul>
+<h3>Option C — ML Kit Embeddings + AppSearch (watch, don't commit)</h3>
+<ul>
+<li>Preview <code>com.google.mlkit:genai-embedding</code> (EmbeddingGemma 2, 768-dim, text+image, NPU via
+AICore) + AndroidX AppSearch cosine ranking; zero APK bloat.</li>
+<li>But: requires the AICore Developer Preview program and recent devices; Google's own docs
+say a model version change forces a <strong>full re-index</strong> — fragile for a synced library.
+Re-evaluate in ~a year.</li>
+</ul>
+<h2>Implementation-day gotchas</h2>
+<ul>
+<li>Do <strong>not</strong> write vectors into the synced <code>digikam4.db</code> — it is owned by Digikam's
+schema/migrations and gets overwritten by sync. Use a separate app-owned <code>semantic.db</code>
+(or a synced sidecar index for Option A).</li>
+<li>Framework <code>SQLiteDatabase</code> (used today in <code>DigikamLibrary.kt</code> / <code>DigikamThumbnailStore.kt</code>)
+cannot load SQLite extensions → no <code>sqlite-vec</code>. Either plain-Kotlin brute-force cosine
+(fine at our scale: 50k×512 ≈ tens of millions of MACs, hundreds of ms) or move to
+androidx.sqlite <code>BundledSQLiteDriver</code> if a vec extension is wanted. (The multiplatform
+plan's JDBC <code>org.xerial:sqlite-jdbc</code> desktop path <em>can</em> load extensions.)</li>
+<li>Store <code>model_hash</code> + index version inside the index and require re-index on mismatch
+(rclip does this via <code>DB.VERSION</code>).</li>
+<li>Scores are relative within one query — show top-N with a similarity indicator, don't cut
+on an absolute threshold; hybrid tag/keyword + semantic ranking is the sweet spot.</li>
+<li>Faces: CLIP-family models are unsuitable for face matching — digikam face crops would need
+a separate MobileFaceNet/ArcFace embedding if ever wanted.</li>
+</ul>
+
+</body>
+</html>

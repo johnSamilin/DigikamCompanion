@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>9x15 Multiplatform Build Plan</title>
+
+  <style>
+    body { max-width: 60em; margin: 2em auto; padding: 0 1em; line-height: 1.55; font-family: Georgia, 'Times New Roman', serif; color: #1a1a1a; }
+    h1, h2, h3, h4 { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; line-height: 1.25; }
+    table { border-collapse: collapse; margin: 1em 0; display: block; overflow-x: auto; }
+    th, td { border: 1px solid rgba(120,120,120,.45); padding: 4px 9px; text-align: left; vertical-align: top; }
+    th { background: rgba(120,120,120,.12); }
+    pre { background: rgba(120,120,120,.09); border: 1px solid rgba(120,120,120,.25); padding: 10px 12px; overflow-x: auto; border-radius: 4px; }
+    code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: .9em; }
+    :not(pre) > code { background: rgba(120,120,120,.12); padding: 1px 4px; border-radius: 3px; }
+    blockquote { border-left: 3px solid rgba(120,120,120,.5); margin-left: 0; padding-left: 1em; color: #555; }
+    hr { border: none; border-top: 1px solid rgba(120,120,120,.4); margin: 2em 0; }
+    a { color: #14539a; }
+  </style>
+</head>
+<body>
+  <h1>9x15 Multiplatform Build Plan</h1>
+<p><strong>Goal:</strong> migrate 9x15 from an Android-only project to a Kotlin Multiplatform application that builds the current Android APK and an installable Ubuntu <code>amd64</code> <code>.deb</code> package.</p>
+<p><strong>Architecture:</strong> the shared Compose Multiplatform UI and application logic live in the <code>composeApp</code> module. File-system access, settings, SQLite, directory selection, and the system share dialog are represented by small interfaces in <code>commonMain</code> and implemented separately for Android and JVM Desktop. The Ubuntu target uses Compose Desktop and is packaged by <code>org.jetbrains.compose</code>, without Electron, WebView, or an auxiliary runtime server.</p>
+<p><strong>Tech Stack:</strong> Kotlin Multiplatform, Compose Multiplatform, Gradle Kotlin DSL, Android Gradle Plugin, Compose Desktop/JVM, JDBC SQLite (<code>org.xerial:sqlite-jdbc</code>), <code>java.util.prefs.Preferences</code>, Kotlin coroutines, JUnit 5.</p>
+<h2>First Release Scope</h2>
+<ul>
+<li>Target platforms: Android API 26+ and Ubuntu 22.04+ <code>x86_64</code> (<code>amd64</code>).</li>
+<li>Artifacts: Android debug/release APKs and an Ubuntu <code>.deb</code>; AppImage, RPM, macOS, and Windows are outside the first release but must not require changes to shared code.</li>
+<li>On Ubuntu, the user selects a directory containing <code>digikam4.db</code>; the application reads it and its associated photos directly through absolute paths.</li>
+<li>Existing scenarios are supported: photo list, date filtering, tag/album filtering, full-screen viewing, zoom, multi-selection, copy, and system share.</li>
+<li>Do not use Android APIs, AndroidX UI classes, <code>Context</code>, <code>Uri</code>, or <code>SQLiteDatabase</code> in <code>commonMain</code>.</li>
+<li>Do not transfer Android <code>SharedPreferences</code> or the Storage Access Framework into desktop code. The persisted Android URI remains only in the Android implementation; desktop stores an absolute path.</li>
+<li>Do not release a package until a smoke test confirms <code>.deb</code> installation, application launch, and reading a test digiKam library on Ubuntu.</li>
+</ul>
+<h2>Target Structure</h2>
+<pre><code class="language-text">9x15/
+  composeApp/
+    build.gradle.kts
+    src/
+      commonMain/kotlin/ru/example/ninexfifteen/
+        App.kt
+        model/LibraryModels.kt
+        data/LibraryRepository.kt
+        data/SettingsRepository.kt
+        data/ThumbnailRepository.kt
+        platform/PlatformServices.kt
+        presentation/AppState.kt
+        presentation/AppViewModel.kt
+        ui/HomeScreen.kt
+        ui/FilterScreen.kt
+        ui/ViewerScreen.kt
+        ui/theme/PunkTheme.kt
+      commonTest/kotlin/ru/example/ninexfifteen/
+        presentation/AppViewModelTest.kt
+        data/FakeRepositories.kt
+      androidMain/kotlin/ru/example/ninexfifteen/
+        MainActivity.kt
+        AndroidLibraryRepository.kt
+        AndroidSettingsRepository.kt
+        AndroidThumbnailRepository.kt
+        AndroidPlatformServices.kt
+      desktopMain/kotlin/ru/example/ninexfifteen/
+        main.kt
+        DesktopLibraryRepository.kt
+        DesktopSettingsRepository.kt
+        DesktopThumbnailRepository.kt
+        DesktopPlatformServices.kt
+      desktopTest/kotlin/ru/example/ninexfifteen/
+        DesktopLibraryRepositoryTest.kt
+  app/                                  # removed after migrating the Android target
+  build.gradle.kts
+  settings.gradle.kts
+  gradle/libs.versions.toml
+  README.md
+  .github/workflows/build.yml
+</code></pre>
+<p><code>composeApp</code> replaces <code>app</code>: it is a single Gradle module with <code>androidTarget()</code> and <code>jvm(&quot;desktop&quot;)</code>. This keeps a single build entry point and allows additional desktop targets to be added incrementally without duplicating the UI or data model.</p>
+<h2>Shared-Layer Contracts</h2>
+<pre><code class="language-kotlin">data class Library(
+    val statistics: Statistics,
+    val photos: List&lt;Photo&gt;,
+    val thumbnailSource: ThumbnailSource?,
+)
+
+data class Statistics(val photos: Int, val albums: Int, val tags: Int)
+data class Photo(
+    val relativePath: String,
+    val date: LocalDate?,
+    val uniqueHash: String?,
+    val fileSize: Long,
+)
+data class Tag(val id: Long, val parentId: Long?, val name: String)
+data class Album(val id: Long, val rootId: Long, val relativePath: String)
+
+interface LibraryRepository {
+    suspend fun load(filters: LibraryFilters): Library?
+    suspend fun loadTags(): List&lt;Tag&gt;
+    suspend fun loadAlbums(): List&lt;Album&gt;
+}
+
+interface SettingsRepository {
+    fun load(): SavedSettings
+    fun save(settings: SavedSettings)
+}
+
+interface PlatformServices {
+    suspend fun chooseRootDirectory(): String?
+    suspend fun chooseCopyDestination(): String?
+    fun share(files: List&lt;String&gt;)
+}
+</code></pre>
+<p><code>LibraryFilters</code> contains <code>tagIds</code>, <code>albumIds</code>, and an optional date range. <code>SavedSettings</code> stores <code>rootDirectory</code>, <code>selectedTagIds</code>, and <code>selectedAlbumIds</code>. <code>ThumbnailSource</code> hides the difference between an Android cache file and the desktop path to the thumbnails database.</p>
+<h2>Tasks</h2>
+<h3>Task 1: Establish the Multiplatform Gradle Build</h3>
+<p><strong>Files:</strong></p>
+<ul>
+<li>Create: <code>gradle/libs.versions.toml</code></li>
+<li>Create: <code>composeApp/build.gradle.kts</code></li>
+<li>Modify: <code>settings.gradle.kts</code></li>
+<li>Modify: <code>build.gradle.kts</code></li>
+<li>Remove after successful migration: <code>app/</code></li>
+</ul>
+<p><strong>Deliverable:</strong> <code>./gradlew :composeApp:assembleDebug</code>, <code>./gradlew :composeApp:compileKotlinDesktop</code>, and <code>./gradlew :composeApp:packageDeb</code> are supported commands.</p>
+<ul>
+<li>[ ] Add a consistent set of Kotlin, Compose Multiplatform, AGP, coroutines, <code>sqlite-jdbc</code>, and JUnit 5 versions to the version catalog. Select versions compatible with both the Gradle wrapper and JDK 17; define them only in <code>libs.versions.toml</code>.</li>
+<li>[ ] Replace the <code>:app</code> inclusion with <code>:composeApp</code> in <code>settings.gradle.kts</code> and apply plugin aliases in the root <code>build.gradle.kts</code>.</li>
+<li>[ ] Configure <code>composeApp</code> with <code>androidTarget()</code> (minSdk 26, compileSdk 35, and the namespace/applicationId from the current <code>app/build.gradle.kts</code>) and <code>jvm(&quot;desktop&quot;)</code> using JDK 17.</li>
+<li>[ ] Configure the Android APK and Compose Desktop native distributions. Set <code>packageName = &quot;9x15&quot;</code>, source <code>packageVersion</code> from one Gradle property, and set <code>TargetFormat.Deb</code>, <code>linux.deb.maintainer</code>, <code>linux.deb.packageName = &quot;9x15&quot;</code>, and <code>modules(&quot;java.sql&quot;)</code>.</li>
+<li>[ ] Run <code>./gradlew :composeApp:assembleDebug :composeApp:compileKotlinDesktop</code>.</li>
+<li>[ ] Run <code>./gradlew :composeApp:packageDeb</code> on a Linux x86_64 runner. Expected file: <code>composeApp/build/compose/binaries/main/deb/9x15_&lt;version&gt;_amd64.deb</code>.</li>
+<li>[ ] Create commit <code>build: add Kotlin Multiplatform Android and desktop targets</code>.</li>
+</ul>
+<h3>Task 2: Extract Platform-Independent Models and State</h3>
+<p><strong>Files:</strong></p>
+<ul>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/model/LibraryModels.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/data/LibraryRepository.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/data/SettingsRepository.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/platform/PlatformServices.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/presentation/AppState.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/presentation/AppViewModel.kt</code></li>
+<li>Create: <code>composeApp/src/commonTest/kotlin/ru/example/ninexfifteen/data/FakeRepositories.kt</code></li>
+<li>Create: <code>composeApp/src/commonTest/kotlin/ru/example/ninexfifteen/presentation/AppViewModelTest.kt</code></li>
+</ul>
+<p><strong>Deliverable:</strong> the rules for loading, resetting filters, and selecting photos do not depend on Android or desktop APIs.</p>
+<ul>
+<li>[ ] Write test <code>resetFilters clears saved tag, album and date filters</code>: the fake repository receives an empty <code>LibraryFilters</code>, and <code>AppState</code> contains no active filter.</li>
+<li>[ ] Write test <code>selecting a parent tag selects every descendant</code>: <code>AppViewModel.toggleTag</code> adds child tag IDs, matching the current <code>FilterActivity.toggleTag</code> behavior.</li>
+<li>[ ] Run <code>./gradlew :composeApp:allTests</code>; tests must fail because the contracts and view model do not exist yet.</li>
+<li>[ ] Create immutable data classes from the current <code>DigikamLibrary.Library</code>, <code>Statistics</code>, <code>Photo</code>, <code>Tag</code>, and <code>Album</code>; add <code>LibraryFilters</code> and <code>SavedSettings</code>.</li>
+<li>[ ] Create <code>LibraryRepository</code>, <code>SettingsRepository</code>, <code>ThumbnailRepository</code>, and <code>PlatformServices</code> contracts plus the <code>AppViewModel</code> dependencies; every read operation must be <code>suspend</code>.</li>
+<li>[ ] Implement <code>AppViewModel</code> with one <code>StateFlow&lt;AppState&gt;</code>. It loads settings and the library, applies filters, stores selected paths, and presents loading and errors as state data rather than Android views.</li>
+<li>[ ] Run <code>./gradlew :composeApp:allTests</code>; expected result: PASS.</li>
+<li>[ ] Create commit <code>feat: add shared library state and contracts</code>.</li>
+</ul>
+<h3>Task 3: Implement Desktop digiKam Access and Settings</h3>
+<p><strong>Files:</strong></p>
+<ul>
+<li>Create: <code>composeApp/src/desktopMain/kotlin/ru/example/ninexfifteen/DesktopLibraryRepository.kt</code></li>
+<li>Create: <code>composeApp/src/desktopMain/kotlin/ru/example/ninexfifteen/DesktopThumbnailRepository.kt</code></li>
+<li>Create: <code>composeApp/src/desktopMain/kotlin/ru/example/ninexfifteen/DesktopSettingsRepository.kt</code></li>
+<li>Create: <code>composeApp/src/desktopMain/kotlin/ru/example/ninexfifteen/DesktopPlatformServices.kt</code></li>
+<li>Create: <code>composeApp/src/desktopTest/kotlin/ru/example/ninexfifteen/DesktopLibraryRepositoryTest.kt</code></li>
+</ul>
+<p><strong>Deliverable:</strong> the desktop target reads a local digiKam library without Android URIs and does not modify its SQLite files.</p>
+<ul>
+<li>[ ] Create a temporary SQLite fixture with <code>Images</code>, <code>Albums</code>, <code>Tags</code>, <code>ImageInformation</code>, and <code>ImageTags</code> tables; write tests for photo ordering, tag/album filtering, and excluding <code>_Digikam_*</code> from the counter.</li>
+<li>[ ] Run <code>./gradlew :composeApp:desktopTest</code>; expected result: FAIL.</li>
+<li>[ ] Implement <code>DesktopLibraryRepository</code> with read-only JDBC SQLite. Recursively find <code>digikam4.db</code> in the selected root directory, execute parameterized versions of the current <code>DigikamLibrary</code> queries, and close <code>Connection</code>, <code>PreparedStatement</code>, and <code>ResultSet</code> with <code>use</code>.</li>
+<li>[ ] Implement <code>DesktopThumbnailRepository</code>: look for <code>thumbnails-digikam.db</code> next to the core database, then below root; extract the blob first by file path, then by <code>uniqueHash</code> and <code>fileSize</code>.</li>
+<li>[ ] Implement <code>DesktopSettingsRepository</code> using <code>Preferences.userRoot().node(&quot;ru/example/ninexfifteen&quot;)</code>. Persist the absolute <code>rootDirectory</code>, selected tag IDs, and selected album IDs; never persist user photos or database copies.</li>
+<li>[ ] Implement <code>DesktopPlatformServices</code> with <code>FileDialog</code> or a Compose file picker for directory selection, <code>Desktop.getDesktop().open</code> for the destination directory, and <code>Desktop.getDesktop().mail</code> only when supported. If system share is unavailable, the UI must offer to open the directory containing selected files rather than falsely report success.</li>
+<li>[ ] Run <code>./gradlew :composeApp:desktopTest</code>; expected result: PASS.</li>
+<li>[ ] Create commit <code>feat: add desktop digiKam adapters</code>.</li>
+</ul>
+<h3>Task 4: Migrate the Interface to Compose Multiplatform</h3>
+<p><strong>Files:</strong></p>
+<ul>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/App.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/ui/HomeScreen.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/ui/FilterScreen.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/ui/ViewerScreen.kt</code></li>
+<li>Create: <code>composeApp/src/commonMain/kotlin/ru/example/ninexfifteen/ui/theme/PunkTheme.kt</code></li>
+<li>Create: <code>composeApp/src/androidMain/kotlin/ru/example/ninexfifteen/MainActivity.kt</code></li>
+<li>Create: <code>composeApp/src/desktopMain/kotlin/ru/example/ninexfifteen/main.kt</code></li>
+<li>Remove after parity verification: <code>app/src/main/java/ru/example/ninexfifteen/*.kt</code></li>
+</ul>
+<p><strong>Deliverable:</strong> Android and Ubuntu launch the same Compose UI and provide the same user scenarios.</p>
+<ul>
+<li>[ ] Write a Compose UI test for HomeScreen: when <code>isLoading = true</code>, a loading state exists; on error, the error text exists; with two selected photos, <code>Share</code> and <code>Copy</code> are available.</li>
+<li>[ ] Write a Compose UI test for FilterScreen: system tags are not shown, and toggling a parent tag changes every descendant's state.</li>
+<li>[ ] Run <code>./gradlew :composeApp:allTests</code>; expected result: FAIL until the screens exist.</li>
+<li>[ ] Implement <code>PunkTheme</code> by moving the color palette, contrasting borders, and typography from <code>PunkStyle.kt</code> to Compose <code>MaterialTheme</code>, <code>Modifier.border</code>, and composable controls. Do not copy Android <code>View</code> classes or drawable XML.</li>
+<li>[ ] Implement <code>HomeScreen</code>: adaptive photo grid, counter, select/unselect, date selection, filter navigation, root-directory settings, and loading status. Use <code>LazyVerticalGrid</code>; load images off the main thread and cancel loads for items that leave the screen.</li>
+<li>[ ] Implement <code>FilterScreen</code> with Tags/Albums tabs, search, tree indentation, and cascading descendant selection.</li>
+<li>[ ] Implement <code>ViewerScreen</code>: navigation through the current photo set, image zoom and pan, file path, and share. The behavior matches <code>PhotoSliderActivity</code> and <code>ZoomImageView</code>; Android-specific <code>FileProvider</code> stays in the Android adapter.</li>
+<li>[ ] Connect Android <code>MainActivity</code> to <code>setContent { NineByFifteenApp(...) }</code> and desktop <code>main()</code> to <code>application { Window { NineByFifteenApp(...) } }</code>. Inject the corresponding port implementations from tasks 3 and 5.</li>
+<li>[ ] Run <code>./gradlew :composeApp:allTests :composeApp:assembleDebug :composeApp:compileKotlinDesktop</code>; expected result: PASS.</li>
+<li>[ ] Create commit <code>feat: migrate 9x15 UI to Compose Multiplatform</code>.</li>
+</ul>
+<h3>Task 5: Implement Android Adapters Without Regressing File Access</h3>
+<p><strong>Files:</strong></p>
+<ul>
+<li>Create: <code>composeApp/src/androidMain/kotlin/ru/example/ninexfifteen/AndroidLibraryRepository.kt</code></li>
+<li>Create: <code>composeApp/src/androidMain/kotlin/ru/example/ninexfifteen/AndroidThumbnailRepository.kt</code></li>
+<li>Create: <code>composeApp/src/androidMain/kotlin/ru/example/ninexfifteen/AndroidSettingsRepository.kt</code></li>
+<li>Create: <code>composeApp/src/androidMain/kotlin/ru/example/ninexfifteen/AndroidPlatformServices.kt</code></li>
+<li>Create: <code>composeApp/src/androidMain/AndroidManifest.xml</code></li>
+<li>Create: <code>composeApp/src/androidUnitTest/kotlin/ru/example/ninexfifteen/AndroidSettingsRepositoryTest.kt</code></li>
+</ul>
+<p><strong>Deliverable:</strong> Android uses SAF and FileProvider for its existing scenarios while returning data through the shared contracts.</p>
+<ul>
+<li>[ ] Write a unit test for persisting and reading selected tag and album IDs in <code>AndroidSettingsRepository</code>.</li>
+<li>[ ] Run <code>./gradlew :composeApp:testDebugUnitTest</code>; expected result: FAIL.</li>
+<li>[ ] Move the <code>DigikamLibrary</code> and <code>DigikamThumbnailStore</code> algorithms into Android port implementations, preserving read-only SQLite and copying the database from <code>DocumentFile</code> to cache when the root is available only as a <code>Uri</code>.</li>
+<li>[ ] Move the SharedPreferences URI and filters into <code>AndroidSettingsRepository</code>; URI conversion into an assumed filesystem path is allowed only as best effort for display, while database reads must work through ContentResolver.</li>
+<li>[ ] Implement root/copy directory selection with the Activity Result API and Android sharing through <code>FileProvider</code>. Register the <code>FileProvider</code>, required permission, and <code>file_paths.xml</code> in the new manifest.</li>
+<li>[ ] Run <code>./gradlew :composeApp:testDebugUnitTest :composeApp:assembleDebug</code>; expected result: PASS.</li>
+<li>[ ] Install the debug APK on API 26 and API 35 emulator/device, select an SAF directory, open the library, apply a filter, copy one photo, and share one photo.</li>
+<li>[ ] Create commit <code>feat: preserve Android storage and sharing adapters</code>.</li>
+</ul>
+<h3>Task 6: Package and Verify Ubuntu</h3>
+<p><strong>Files:</strong></p>
+<ul>
+<li>Create: <code>.github/workflows/build.yml</code></li>
+<li>Create: <code>README.md</code></li>
+<li>Modify: <code>.gitignore</code></li>
+</ul>
+<p><strong>Deliverable:</strong> CI publishes a verified <code>.deb</code> as an artifact, and the documentation explains reproducible build and installation steps.</p>
+<ul>
+<li>[ ] Add a CI workflow with two jobs: Android (<code>./gradlew :composeApp:assembleDebug :composeApp:testDebugUnitTest</code>) and Ubuntu (<code>./gradlew :composeApp:desktopTest :composeApp:packageDeb</code>). Upload the APK and <code>.deb</code> with upload-artifact.</li>
+<li>[ ] Add an Ubuntu smoke step: install the generated <code>.deb</code> using <code>sudo apt-get install -y ./&lt;deb&gt;</code>; execute <code>/opt/9x15/bin/9x15</code> with <code>xvfb-run</code> and a timeout; verify that the process creates a window and terminates at the timeout without a crash loop.</li>
+<li>[ ] Add to README the JDK 17 and Linux x86_64 requirements, <code>./gradlew :composeApp:packageDeb</code>, the artifact path, installation with <code>sudo apt install ./9x15_&lt;version&gt;_amd64.deb</code>, removal with <code>sudo apt remove 9x15</code>, and the Ubuntu <code>amd64</code>-only support limitation.</li>
+<li>[ ] Extend <code>.gitignore</code> with <code>**/build/</code>, <code>.gradle/</code>, IDE metadata, and packaging output; do not ignore the Gradle wrapper, source, or plans.</li>
+<li>[ ] On an actual Ubuntu 22.04+ machine, install the <code>.deb</code>, select a directory containing a copy of <code>digikam4.db</code> and at least two photos, and verify list display, thumbnail fallback, filters, viewer, copy, and share fallback.</li>
+<li>[ ] Run the complete suite: <code>./gradlew :composeApp:allTests :composeApp:assembleDebug :composeApp:packageDeb</code>.</li>
+<li>[ ] Create commit <code>ci: package and verify Ubuntu desktop build</code>.</li>
+</ul>
+<h2>Acceptance Criteria</h2>
+<ul>
+<li>From a clean checkout with JDK 17, <code>./gradlew :composeApp:assembleDebug</code> builds the Android APK.</li>
+<li>On Ubuntu x86_64, <code>./gradlew :composeApp:packageDeb</code> builds an installable <code>.deb</code>.</li>
+<li>After installation, the Ubuntu package launches from the application menu and from <code>/opt/9x15/bin/9x15</code>.</li>
+<li>The desktop application selects a directory, finds <code>digikam4.db</code>, and shows photos, tags, albums, and dates without writing to the digiKam database.</li>
+<li>Android retains SAF access, while desktop does not depend on Android permissions or URIs.</li>
+<li>Shared code imports neither <code>android.*</code>, <code>androidx.*</code>, <code>java.awt.*</code>, JDBC, nor <code>java.util.prefs</code>.</li>
+<li>CI runs unit/UI tests and attaches the APK and <code>.deb</code> to every successful build.</li>
+</ul>
+<h2>Future Extensions</h2>
+<p>After a successful Ubuntu release, create separate plans for <code>TargetFormat.AppImage</code>, Windows MSI, and macOS DMG. Those targets use the existing <code>desktopMain</code> and Compose UI; platform-specific behavior must be added through new <code>PlatformServices</code> implementations rather than <code>commonMain</code>.</p>
+
+</body>
+</html>
