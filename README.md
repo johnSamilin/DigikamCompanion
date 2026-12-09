@@ -1,5 +1,7 @@
 This is an android app that can read [Digikam](https://www.digikam.org/)'s database. With this app you can view photos filtered by tags and\or albums which you have assigned using Digikam.
 
+[Feature comparison](https://johnsamilin.github.io/?note=%D0%91%D0%BB%D0%BE%D0%B3%2FDigikam+Companion+aka+9x15%2FdigiKam+vs+9x15+Feature+Comparison.html)
+
 ## Name changed
 Now it's called 9x15
 
