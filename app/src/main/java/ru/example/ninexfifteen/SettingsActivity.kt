@@ -297,10 +297,13 @@ class SettingsActivity : Activity() {
                 runOnUiThread { photoSortingView.text = "Sorting $processed/$total..." }
             }
             val indexed = runCatching { DigikamLibrary(this).indexSortedPhotos(result.sortedPhotos) }
+            val added = indexed.getOrNull()
+            if (added != null && added > 0) SearchEdition.onPhotosCatalogued(applicationContext)
             runOnUiThread {
                 isSortingPhotos = false
                 photoSortingPlan = null
-                val databaseResult = indexed.getOrNull()?.let { "$it added to digiKam." }
+                if (added != null && added > 0) setResult(RESULT_OK)
+                val databaseResult = added?.let { "$it added to digiKam." }
                     ?: "Files moved, but digiKam database was not updated: ${indexed.exceptionOrNull()?.message ?: "database not found"}"
                 photoSortingView.text = "Moved ${result.moved}; errors: ${result.failed}. $databaseResult"
                 loadStatistics()

@@ -17,10 +17,9 @@ import java.util.ArrayDeque
 
 class DigikamLibrary(private val context: Context) {
     fun load(): Library? {
-        val databaseFile = AppSettings.rootFolderUri(context)
-            ?.let(::findDatabaseInTree)
-            ?: findDatabaseInDirectory(Environment.getExternalStorageDirectory())
-            ?: return null
+        val tree = AppSettings.rootFolderUri(context)
+        val root = AppSettings.rootFolder(tree)
+        val databaseFile = findLibraryDatabase(tree) ?: return null
 
         databaseFile.use { file ->
             return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { database ->
@@ -36,7 +35,19 @@ class DigikamLibrary(private val context: Context) {
                         AppSettings.selectedAlbumIds(context),
                     ),
                     thumbnailDatabasePath = findThumbnailDatabase(databaseFile),
+                    source = Source(root, databaseFile.key),
                 )
+            }
+        }
+    }
+
+    internal fun loadSemanticCatalog(): SemanticCatalog? {
+        val tree = AppSettings.rootFolderUri(context)
+        val root = AppSettings.rootFolder(tree)
+        val databaseFile = findLibraryDatabase(tree) ?: return null
+        return databaseFile.use { file ->
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { database ->
+                SemanticCatalog(Source(root, file.key), queryPhotos(database, emptySet(), emptySet(), imagesOnly = true))
             }
         }
     }
@@ -193,14 +204,16 @@ class DigikamLibrary(private val context: Context) {
 
     private fun <T> openDatabase(preferDirect: Boolean = false, block: (SQLiteDatabase) -> T): T? {
         val databaseFile = (if (preferDirect) findDatabaseInDirectory(AppSettings.rootFolder(context)) else null)
-            ?: AppSettings.rootFolderUri(context)?.let(::findDatabaseInTree)
-            ?: findDatabaseInDirectory(Environment.getExternalStorageDirectory())
+            ?: findLibraryDatabase(AppSettings.rootFolderUri(context))
             ?: return null
 
         databaseFile.use { file ->
             return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use(block)
         }
     }
+
+    private fun findLibraryDatabase(tree: Uri?): DatabaseFile? = tree?.let(::findDatabaseInTree)
+        ?: findDatabaseInDirectory(Environment.getExternalStorageDirectory())
 
     private fun withWritableDatabase(block: (SQLiteDatabase) -> Unit) {
         val databaseFile = findDatabaseInDirectory(AppSettings.rootFolder(context))
@@ -229,11 +242,13 @@ class DigikamLibrary(private val context: Context) {
         database: SQLiteDatabase,
         tagIds: Set<Long>,
         albumIds: Set<Long>,
+        imagesOnly: Boolean = false,
     ): List<Photo> = buildList {
         val tagFilter = if (tagIds.isEmpty()) "" else "JOIN ImageTags tags ON tags.imageid = i.id"
         val filters = buildList {
             if (tagIds.isNotEmpty()) add("tags.tagid IN (${tagIds.joinToString { "?" }})")
             if (albumIds.isNotEmpty()) add("i.album IN (${albumIds.joinToString { "?" }})")
+            if (imagesOnly) add("i.category = 1")
         }
         val whereClause = filters.takeIf { it.isNotEmpty() }?.joinToString(" AND ", prefix = "WHERE ") ?: ""
         database.rawQuery(
@@ -241,7 +256,8 @@ class DigikamLibrary(private val context: Context) {
             SELECT DISTINCT trim(a.relativePath, '/') || '/' || i.name,
                    info.creationDate,
                    i.uniqueHash,
-                   i.fileSize
+                   i.fileSize,
+                   i.id
             FROM Images i
             JOIN Albums a ON a.id = i.album
             LEFT JOIN ImageInformation info ON info.imageid = i.id
@@ -249,7 +265,7 @@ class DigikamLibrary(private val context: Context) {
             $whereClause
             ORDER BY info.creationDate DESC, i.id DESC
             """.trimIndent(),
-            (tagIds + albumIds).map(Long::toString).toTypedArray(),
+            (tagIds.toList() + albumIds).map(Long::toString).toTypedArray(),
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 add(
@@ -258,6 +274,7 @@ class DigikamLibrary(private val context: Context) {
                         date = cursor.getString(1)?.let(::parseDate),
                         uniqueHash = cursor.getString(2),
                         fileSize = cursor.getLong(3),
+                        id = cursor.getLong(4),
                     ),
                 )
             }
@@ -345,13 +362,19 @@ class DigikamLibrary(private val context: Context) {
         val statistics: Statistics,
         val photos: List<Photo>,
         val thumbnailDatabasePath: String?,
+        val source: Source,
     )
+    data class Source(val root: File, val databaseKey: String) {
+        val key: String get() = "${root.absolutePath}\n$databaseKey"
+    }
+    internal data class SemanticCatalog(val source: Source, val photos: List<Photo>)
     data class Statistics(val photos: Int, val albums: Int, val tags: Int)
     data class Photo(
         val relativePath: String,
         val date: LocalDate?,
         val uniqueHash: String?,
         val fileSize: Long,
+        val id: Long,
     )
     data class Tag(val id: Long, val parentId: Long?, val name: String)
     data class PhotoTagSelection(val tags: List<Tag>, val tagsByPhoto: Map<String, Set<Long>>)
@@ -359,15 +382,18 @@ class DigikamLibrary(private val context: Context) {
 
     private interface DatabaseFile : AutoCloseable {
         val path: String
+        val key: String
     }
 
     private class DirectDatabaseFile(private val file: File) : DatabaseFile {
         override val path = file.path
+        override val key = file.absolutePath
         override fun close() = Unit
     }
 
     private class CachedDatabaseFile(private val file: File, val sourceUri: Uri) : DatabaseFile {
         override val path = file.path
+        override val key = sourceUri.toString()
         override fun close() {
             file.delete()
         }

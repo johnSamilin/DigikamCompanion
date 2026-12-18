@@ -30,6 +30,7 @@ class PhotoSliderActivity : Activity() {
     private lateinit var openWithButton: Button
     private lateinit var shareButton: Button
     private lateinit var makeAnotherButton: Button
+    private var similarPhotosButton: Button? = null
     private lateinit var photos: List<String>
     private var currentPhotoPosition = 0
     private var hiddenPanelOffset = 0f
@@ -111,6 +112,22 @@ class PhotoSliderActivity : Activity() {
             setPadding(dp(16), 0, dp(16), dp(8))
         }
         content.addView(tagsView)
+
+        if (SearchEdition.enabled) {
+            val button = Button(this@PhotoSliderActivity).apply {
+                text = "Find similar photos"
+                PunkStyle.button(this)
+                setOnClickListener {
+                    setResult(RESULT_OK, Intent().putExtra(EXTRA_SIMILAR_PHOTO, photos[currentPhotoPosition]))
+                    finish()
+                }
+            }
+            similarPhotosButton = button
+            content.addView(button, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(16), 0, dp(16), dp(8)) })
+        }
 
         content.addView(Button(this@PhotoSliderActivity).apply {
             text = "Edit tags"
@@ -297,6 +314,7 @@ class PhotoSliderActivity : Activity() {
     private fun setPhotoActionsEnabled(isEnabled: Boolean) {
         openWithButton.isEnabled = isEnabled
         makeAnotherButton.isEnabled = isEnabled
+        similarPhotosButton?.isEnabled = isEnabled
         shareButton.isEnabled = isEnabled
     }
 
@@ -354,11 +372,12 @@ class PhotoSliderActivity : Activity() {
         val missingView: TextView,
     ) : RecyclerView.ViewHolder(view)
 
-    private companion object {
-        const val EXTRA_POSITION = "position"
-        const val GRAB_HEIGHT_DP = 30
-        const val PANEL_ANIMATION_DURATION_MS = 180L
-        const val PORTRAIT_PANEL_WIDTH_FRACTION = 0.9f
-        const val LANDSCAPE_PANEL_WIDTH_FRACTION = 0.25f
+    companion object {
+        internal const val EXTRA_SIMILAR_PHOTO = "similar_photo"
+        private const val EXTRA_POSITION = "position"
+        private const val GRAB_HEIGHT_DP = 30
+        private const val PANEL_ANIMATION_DURATION_MS = 180L
+        private const val PORTRAIT_PANEL_WIDTH_FRACTION = 0.9f
+        private const val LANDSCAPE_PANEL_WIDTH_FRACTION = 0.25f
     }
 }

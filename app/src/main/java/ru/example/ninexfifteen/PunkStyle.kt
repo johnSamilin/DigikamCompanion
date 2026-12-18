@@ -1,9 +1,13 @@
 package ru.example.ninexfifteen
 
 import android.content.res.ColorStateList
+import android.content.Context
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ShapeDrawable
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -71,6 +75,15 @@ object PunkStyle {
         checkBox.rotation = -2f
     }
 
-    private fun android.content.Context.dp(value: Int) =
+    internal fun filterHatching(context: Context) = ShapeDrawable().apply {
+        val step = context.dp(5).toFloat()
+        paint.shader = LinearGradient(
+            0f, 0f, step, step,
+            intArrayOf(0x6600FF00, 0x6600FF00, 0x1800FF00, 0x1800FF00),
+            floatArrayOf(0f, 0.35f, 0.35f, 1f), Shader.TileMode.REPEAT,
+        )
+    }
+
+    private fun Context.dp(value: Int) =
         (value * resources.displayMetrics.density).toInt()
 }

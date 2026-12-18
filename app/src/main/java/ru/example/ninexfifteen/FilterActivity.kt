@@ -1,8 +1,10 @@
 package ru.example.ninexfifteen
 
-import android.app.Activity
-import android.content.res.ColorStateList
+import android.content.Intent
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.drawable.ShapeDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,14 +19,20 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.tabs.TabLayout
 
-class FilterActivity : Activity() {
+class FilterActivity : FragmentActivity() {
     private lateinit var tagsView: RecyclerView
     private lateinit var albumsView: RecyclerView
     private lateinit var statusView: TextView
+    private lateinit var tabs: TabLayout
+    private var filtersLoaded = false
+    private var searchDraft: String? = null
     private var selectedTagIds = mutableSetOf<Long>()
     private var selectedAlbumIds = mutableSetOf<Long>()
     private var childrenById = emptyMap<Long?, List<DigikamLibrary.Tag>>()
@@ -42,6 +50,8 @@ class FilterActivity : Activity() {
             AppSettings.selectedTagIds(this)
         }).toMutableSet()
         selectedAlbumIds = AppSettings.selectedAlbumIds(this).toMutableSet()
+        searchDraft = savedInstanceState?.getString(SEARCH_DRAFT)
+        if (searchDraft != null) returnSearchDraft()
 
         tagsView = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@FilterActivity)
@@ -54,45 +64,61 @@ class FilterActivity : Activity() {
             text = "Loading tags..."
             PunkStyle.label(this)
         }
-        val content = FrameLayout(this).apply {
-            addView(
-                searchContainer("Search tags", tagsView) { query ->
-                    tagAdapter?.updateQuery(query)?.let(tagsView::scrollToPosition)
-                },
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            )
-            if (!wallpaperTagsMode) {
-                addView(
-                    searchContainer("Search albums", albumsView) { query ->
-                        albumAdapter?.updateQuery(query)?.let(albumsView::scrollToPosition)
-                    }.apply { visibility = View.GONE },
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                )
-            }
-            addView(statusView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        }
-        val tabs = TabLayout(this).apply {
+        tabs = TabLayout(this).apply {
             setBackgroundColor(Color.WHITE)
             setSelectedTabIndicatorColor(Color.rgb(26, 26, 26))
             setSelectedTabIndicatorHeight((3 * resources.displayMetrics.density).toInt())
-            setTabTextColors(ColorStateList.valueOf(Color.rgb(26, 26, 26)))
-            addTab(newTab().setText("Tags for wallpapers".takeIf { wallpaperTagsMode } ?: "Tags"), true)
-            if (!wallpaperTagsMode) addTab(newTab().setText("Albums"))
-            addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-                override fun onTabSelected(tab: TabLayout.Tab) {
-                    val showingTags = tab.position == TAGS_TAB
-                    (tagsView.parent as View).visibility = if (showingTags) View.VISIBLE else View.GONE
-                    if (!wallpaperTagsMode) {
-                        (albumsView.parent as View).visibility = if (showingTags) View.GONE else View.VISIBLE
-                    }
-                }
-
-                override fun onTabUnselected(tab: TabLayout.Tab) = Unit
-                override fun onTabReselected(tab: TabLayout.Tab) = Unit
-            })
         }
+        val panels = buildList {
+            tabs.addFilterTab(if (wallpaperTagsMode) "Tags for wallpapers" else "Tags")
+            add(searchContainer("Search tags", tagsView) { query ->
+                tagAdapter?.updateQuery(query)?.let(tagsView::scrollToPosition)
+            })
+            if (!wallpaperTagsMode) {
+                tabs.addFilterTab("Albums")
+                add(searchContainer("Search albums", albumsView) { query ->
+                    albumAdapter?.updateQuery(query)?.let(albumsView::scrollToPosition)
+                })
+                SearchEdition.createSearchTab(
+                    this@FilterActivity,
+                    intent.getStringExtra(EXTRA_LIBRARY_KEY),
+                    searchDraft ?: intent.getStringExtra(EXTRA_SEARCH_TEXT).orEmpty(),
+                    intent.getStringExtra(EXTRA_SEARCH_REFERENCE).takeIf { searchDraft == null },
+                ) { text ->
+                    searchDraft = text
+                    returnSearchDraft()
+                    updateTabHighlights()
+                }?.let { panel ->
+                    tabs.addFilterTab("Search")
+                    add(panel)
+                }
+            }
+        }
+        val content = FrameLayout(this).apply {
+            isFocusableInTouchMode = true
+            panels.forEach { addView(it, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT) }
+            addView(statusView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        fun showTab(position: Int) {
+            panels.forEachIndexed { index, panel ->
+                panel.visibility = if (index == position) View.VISIBLE else View.GONE
+            }
+            updateFilterStatus()
+        }
+        val initialTab = savedInstanceState?.getInt(SELECTED_TAB)
+            ?: if (intent.getBooleanExtra(EXTRA_SHOW_SEARCH, false)) SEARCH_TAB else TAGS_TAB
+        tabs.getTabAt(initialTab)?.select()
+        showTab(tabs.selectedTabPosition)
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                content.requestFocus()
+                WindowCompat.getInsetsController(window, content).hide(WindowInsetsCompat.Type.ime())
+                showTab(tab.position)
+            }
+
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             PunkStyle.screen(this)
@@ -102,7 +128,50 @@ class FilterActivity : Activity() {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
             )
         })
+        content.requestFocus()
+        updateTabHighlights()
         loadTags()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(SELECTED_TAB, tabs.selectedTabPosition)
+        outState.putString(SEARCH_DRAFT, searchDraft)
+    }
+
+    private fun returnSearchDraft() {
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_SEARCH_TEXT, searchDraft.orEmpty().trim()))
+    }
+
+    private fun TabLayout.addFilterTab(title: String) {
+        val label = TextView(context).apply {
+            text = title
+            isAllCaps = true
+            gravity = Gravity.CENTER
+            val padding = (8 * resources.displayMetrics.density).toInt()
+            setPadding(padding, padding, padding, padding)
+            PunkStyle.title(this)
+        }
+        addTab(newTab().setText(title).setCustomView(label))
+    }
+
+    private fun updateTabHighlights() {
+        markTab(TAGS_TAB, selectedTagIds.isNotEmpty())
+        markTab(ALBUMS_TAB, selectedAlbumIds.isNotEmpty())
+        val hasSearch = searchDraft?.isNotBlank() ?: (
+            !intent.getStringExtra(EXTRA_SEARCH_TEXT).isNullOrBlank() || intent.hasExtra(EXTRA_SEARCH_REFERENCE)
+        )
+        markTab(SEARCH_TAB, hasSearch)
+    }
+
+    private fun markTab(position: Int, active: Boolean) {
+        val tab = tabs.getTabAt(position) ?: return
+        tab.customView?.background = if (active) PunkStyle.filterHatching(this) else null
+        tab.contentDescription = if (active) "${tab.text}, filter active" else tab.text
+    }
+
+    private fun updateFilterStatus() {
+        statusView.visibility = if (!filtersLoaded && tabs.selectedTabPosition != SEARCH_TAB) View.VISIBLE else View.GONE
     }
 
     private fun loadTags() {
@@ -111,6 +180,7 @@ class FilterActivity : Activity() {
                 DigikamLibrary(this).run { loadTags() to loadAlbums() }
             }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 val (tags, albums) = result.getOrElse {
                     statusView.text = "Unable to load filters: ${it.message}"
                     return@runOnUiThread
@@ -128,7 +198,9 @@ class FilterActivity : Activity() {
                     albumAdapter = AlbumAdapter(flattenAlbums(albums), selectedAlbumIds, ::toggleAlbum)
                     albumsView.adapter = albumAdapter
                 }
-                statusView.visibility = View.GONE
+                filtersLoaded = true
+                updateFilterStatus()
+                updateTabHighlights()
             }
         }.start()
     }
@@ -167,6 +239,7 @@ class FilterActivity : Activity() {
             selectedTagIds.addAll(subtree)
         }
         saveSelectedTags()
+        updateTabHighlights()
         tagsView.adapter?.notifyDataSetChanged()
     }
 
@@ -205,6 +278,7 @@ class FilterActivity : Activity() {
             selectedAlbumIds.addAll(subtree)
         }
         AppSettings.saveSelectedAlbumIds(this, selectedAlbumIds)
+        updateTabHighlights()
         albumsView.adapter?.notifyDataSetChanged()
     }
 
@@ -360,7 +434,15 @@ class FilterActivity : Activity() {
 
     companion object {
         const val EXTRA_WALLPAPER_TAGS_MODE = "wallpaper_tags_mode"
-        const val TAGS_TAB = 0
+        internal const val EXTRA_LIBRARY_KEY = "filter_library_key"
+        internal const val EXTRA_SHOW_SEARCH = "show_search_tab"
+        internal const val EXTRA_SEARCH_TEXT = "filter_search_text"
+        internal const val EXTRA_SEARCH_REFERENCE = "filter_search_reference"
+        private const val TAGS_TAB = 0
+        private const val ALBUMS_TAB = 1
+        private const val SEARCH_TAB = 2
+        private const val SELECTED_TAB = "selected_filter_tab"
+        private const val SEARCH_DRAFT = "filter_search_draft"
         const val SEARCH_DEBOUNCE_MS = 300L
 
         fun highlightedText(text: String, query: String): CharSequence {

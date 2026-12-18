@@ -1,7 +1,10 @@
 package ru.example.ninexfifteen
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import java.io.File
@@ -20,8 +23,16 @@ object AppSettings {
         .getString(ROOT_FOLDER_KEY, null)
         ?.let(Uri::parse)
 
-    fun rootFolder(context: Context): File {
-        val uri = rootFolderUri(context) ?: return Environment.getExternalStorageDirectory()
+    internal fun hasLibraryAccess(context: Context): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun rootFolder(context: Context): File = rootFolder(rootFolderUri(context))
+
+    internal fun rootFolder(uri: Uri?): File {
+        if (uri == null) return Environment.getExternalStorageDirectory()
         val documentId = DocumentsContract.getTreeDocumentId(uri)
         val path = if (documentId.startsWith("primary:")) {
             Environment.getExternalStorageDirectory().path + "/" + documentId.removePrefix("primary:")

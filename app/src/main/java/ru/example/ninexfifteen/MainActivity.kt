@@ -1,5 +1,6 @@
 package ru.example.ninexfifteen
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
@@ -7,8 +8,8 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -20,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Button
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.fragment.app.FragmentActivity
@@ -45,6 +47,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var statusView: TextView
     private lateinit var loadingView: Button
     private lateinit var photoCountView: TextView
+    private var gallerySearch: GallerySearch? = null
     private lateinit var selectAllButton: Button
     private lateinit var unselectAllButton: Button
     private lateinit var shareButton: Button
@@ -58,6 +61,7 @@ class MainActivity : FragmentActivity() {
     private var shouldReloadLibrary = true
     private var allPhotos = emptyList<DigikamLibrary.Photo>()
     private var thumbnailDatabasePath: String? = null
+    private var librarySource: DigikamLibrary.Source? = null
     private var activeDateRange: ClosedRange<LocalDate>? = null
     private var multiSelectMode = false
     private var displayedPhotoPaths = emptySet<String>()
@@ -70,9 +74,24 @@ class MainActivity : FragmentActivity() {
     }
     private val photoGridSpanCount: Int
         get() = photoGridSpanCount(resources.configuration.orientation)
+    private val requestLegacyStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        checkAllFilesAccess()
+    }
+    private val openSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) shouldReloadLibrary = true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        gallerySearch = SearchEdition.createGallery(
+            this, savedInstanceState, { librarySource }, ::loadPhotos, ::showPhotos, ::renderPhotos,
+            { openFilters(showSearch = true) },
+        )
+        savedInstanceState?.getString(DATE_START)?.let { start ->
+            savedInstanceState.getString(DATE_END)?.let { end ->
+                activeDateRange = LocalDate.parse(start)..LocalDate.parse(end)
+            }
+        }
 
         statusView = TextView(this).apply {
             setPadding(48, 48, 48, 48)
@@ -158,15 +177,14 @@ class MainActivity : FragmentActivity() {
                 activeDateRange = null
                 AppSettings.saveSelectedTagIds(this@MainActivity, emptySet())
                 AppSettings.saveSelectedAlbumIds(this@MainActivity, emptySet())
+                gallerySearch?.clear()
                 loadPhotos()
             }
         }
         filterButton = Button(this).apply {
             text = "Filter"
             PunkStyle.button(this)
-            setOnClickListener {
-                startActivityForResult(Intent(this@MainActivity, FilterActivity::class.java), FILTER_REQUEST)
-            }
+            setOnClickListener { openFilters() }
         }
         setContentView(FrameLayout(this).apply {
             PunkStyle.screen(this)
@@ -195,6 +213,7 @@ class MainActivity : FragmentActivity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                     ),
                 )
+                gallerySearch?.banner?.let { addView(it) }
                 addView(
                     photosView,
                     LinearLayout.LayoutParams(
@@ -214,28 +233,20 @@ class MainActivity : FragmentActivity() {
                 ),
             )
             addView(
-                fab,
+                LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.END
+                    addView(resetFilterButton)
+                    addView(filterButton)
+                    addView(fab, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = (8 * resources.displayMetrics.density).toInt() })
+                },
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.END,
                 ).apply { setMargins(0, 0, 48, 48) },
-            )
-            addView(
-                filterButton,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM or Gravity.END,
-                ).apply { setMargins(0, 0, 48, 128) },
-            )
-            addView(
-                resetFilterButton,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM or Gravity.END,
-                ).apply { setMargins(0, 0, 48, 200) },
             )
             addView(
                 shareButton,
@@ -264,8 +275,25 @@ class MainActivity : FragmentActivity() {
         })
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        gallerySearch?.saveState(outState)
+        activeDateRange?.let {
+            outState.putString(DATE_START, it.start.toString())
+            outState.putString(DATE_END, it.endInclusive.toString())
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (librarySource?.root?.let { it != AppSettings.rootFolder(this) } == true) {
+            librarySource = null
+            gallerySearch?.clear()
+            allPhotos = emptyList()
+            thumbnailDatabasePath = null
+            shouldReloadLibrary = true
+            showPhotos()
+        }
         checkAllFilesAccess()
     }
 
@@ -273,10 +301,14 @@ class MainActivity : FragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == FILTER_REQUEST) {
+            if (resultCode == RESULT_OK) {
+                data?.getStringExtra(FilterActivity.EXTRA_SEARCH_TEXT)?.let { gallerySearch?.applyTextFilter(it) }
+            }
             shouldReloadLibrary = true
             checkAllFilesAccess()
         } else if (requestCode == SLIDER_REQUEST) {
             if (resultCode == RESULT_OK) {
+                data?.getStringExtra(PhotoSliderActivity.EXTRA_SIMILAR_PHOTO)?.let { gallerySearch?.findSimilar(it) }
                 shouldReloadLibrary = true
                 checkAllFilesAccess()
             }
@@ -292,19 +324,25 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun checkAllFilesAccess() {
-        if (Environment.isExternalStorageManager()) {
+        if (AppSettings.hasLibraryAccess(this)) {
             if (shouldReloadLibrary) loadPhotos()
             return
         }
 
         statusView.visibility = View.VISIBLE
-        statusView.text = "Access to all files is required."
-        if (!hasRequestedAllFilesAccess) openAllFilesAccessSettings()
+        statusView.text = "Access to photo files is required."
+        if (!hasRequestedAllFilesAccess) {
+            hasRequestedAllFilesAccess = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) openAllFilesAccessSettings()
+            else requestLegacyStorage.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
     }
 
     private fun loadPhotos() {
         if (isLoading) return
 
+        val requestedTree = AppSettings.rootFolderUri(this)
+        gallerySearch?.cancelSearch()
         isLoading = true
         shouldReloadLibrary = false
         statusView.visibility = View.GONE
@@ -312,8 +350,13 @@ class MainActivity : FragmentActivity() {
         Thread {
             val result = runCatching { DigikamLibrary(this).load() }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 isLoading = false
                 loadingView.visibility = View.GONE
+                if (requestedTree != AppSettings.rootFolderUri(this)) {
+                    loadPhotos()
+                    return@runOnUiThread
+                }
                 val library = result.getOrElse {
                     statusView.visibility = View.VISIBLE
                     statusView.text = "Unable to read digikam4.db: ${it.message}"
@@ -327,6 +370,7 @@ class MainActivity : FragmentActivity() {
 
                 allPhotos = library.photos
                 thumbnailDatabasePath = library.thumbnailDatabasePath
+                librarySource = library.source
                 showPhotos()
                 statusView.visibility = View.GONE
             }
@@ -335,26 +379,47 @@ class MainActivity : FragmentActivity() {
 
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
-            menu.add("Settings")
-            setOnMenuItemClickListener {
-                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            if (gallerySearch?.isActive == true) {
+                menu.add("Filter by date").setOnMenuItemClickListener {
+                    showDateRangePicker()
+                    true
+                }
+            }
+            menu.add("Settings").setOnMenuItemClickListener {
+                openSettings.launch(Intent(this@MainActivity, SettingsActivity::class.java))
                 true
             }
             show()
         }
     }
 
+    private fun openFilters(showSearch: Boolean = false) {
+        val intent = Intent(this, FilterActivity::class.java).apply {
+            putExtra(FilterActivity.EXTRA_SHOW_SEARCH, showSearch)
+            putExtra(FilterActivity.EXTRA_LIBRARY_KEY, librarySource?.key)
+            gallerySearch?.putFilterState(this)
+        }
+        startActivityForResult(intent, FILTER_REQUEST)
+    }
+
     private fun showPhotos() {
         val photos = activeDateRange?.let { range ->
             allPhotos.filter { photo -> photo.date?.let(range::contains) == true }
         } ?: allPhotos
+        if (gallerySearch?.showResults(photos) != true) {
+            renderPhotos(photos)
+        }
+    }
+
+    private fun renderPhotos(photos: List<DigikamLibrary.Photo>, scores: Map<Long, Float>? = null) {
+        val root = librarySource?.root ?: AppSettings.rootFolder(this)
         displayedPhotoPaths = photos.mapTo(mutableSetOf()) { photo ->
-            File(AppSettings.rootFolder(this), photo.relativePath).path
+            File(root, photo.relativePath).path
         }
         selectedPhotoPaths.retainAll(displayedPhotoPaths)
         val adapter = PhotoAdapter(
             photos,
-            AppSettings.rootFolder(this),
+            root,
             thumbnailDatabasePath,
             ::showDateRangePicker,
             ::openSlider,
@@ -363,6 +428,7 @@ class MainActivity : FragmentActivity() {
             { multiSelectMode },
             { it in selectedPhotoPaths },
             photoGridSpanCount,
+            scores,
         )
         photosView.adapter = adapter
         (photosView.layoutManager as GridLayoutManager).spanSizeLookup =
@@ -371,6 +437,7 @@ class MainActivity : FragmentActivity() {
             }
         resetFilterButton.visibility = if (
             activeDateRange == null &&
+                gallerySearch?.isActive != true &&
                 AppSettings.selectedTagIds(this).isEmpty() &&
                 AppSettings.selectedAlbumIds(this).isEmpty()
         ) {
@@ -570,7 +637,6 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openAllFilesAccessSettings() {
-        hasRequestedAllFilesAccess = true
         startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
             data = Uri.parse("package:$packageName")
         })
@@ -587,9 +653,10 @@ class MainActivity : FragmentActivity() {
         private val isMultiSelectMode: () -> Boolean,
         private val isPhotoSelected: (String) -> Boolean,
         private val spanCount: Int,
+        private val scores: Map<Long, Float>?,
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private val photos = sourcePhotos.map {
-            GridPhoto(File(rootFolder, it.relativePath).path, it.uniqueHash, it.fileSize)
+            GridPhoto(File(rootFolder, it.relativePath).path, it.uniqueHash, it.fileSize, scores?.get(it.id))
         }
         private val photoPaths = this.photos.map { it.path }
         private val items = buildList {
@@ -597,7 +664,7 @@ class MainActivity : FragmentActivity() {
             var hasMonth = false
             for ((index, photo) in sourcePhotos.withIndex()) {
                 val month = photo.date?.let(YearMonth::from)
-                if (!hasMonth || month != currentMonth) {
+                if (scores == null && (!hasMonth || month != currentMonth)) {
                     add(GridItem.Header(month?.let(::formatMonth) ?: "Unknown date", month))
                     currentMonth = month
                     hasMonth = true
@@ -632,12 +699,21 @@ class MainActivity : FragmentActivity() {
                 setBackgroundColor(Color.argb(112, 0, 255, 0))
                 visibility = View.GONE
             }
+            val scoreView = TextView(parent.context).apply {
+                setBackgroundColor(Color.argb(210, 0, 0, 0))
+                setTextColor(Color.WHITE)
+                setPadding(8, 2, 8, 2)
+                textSize = 12f
+            }
             return PhotoViewHolder(FrameLayout(parent.context).apply {
                 layoutParams = RecyclerView.LayoutParams(size, size)
                 addView(imageView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 addView(missingView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 addView(selectionOverlay, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            }, imageView, missingView, selectionOverlay)
+                addView(scoreView, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END,
+                ))
+            }, imageView, missingView, selectionOverlay, scoreView)
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
@@ -668,6 +744,10 @@ class MainActivity : FragmentActivity() {
                 View.VISIBLE
             }
             holder.selectionOverlay.visibility = if (isPhotoSelected(item.photo.path)) View.VISIBLE else View.GONE
+            val score = item.photo.score?.let { String.format(Locale.getDefault(), "%.2f", it) }
+            holder.scoreView.visibility = if (score == null) View.GONE else View.VISIBLE
+            holder.scoreView.text = score
+            holder.scoreView.contentDescription = score?.let { "Similarity $it" }
             holder.itemView.setOnClickListener {
                 if (isMultiSelectMode()) {
                     onPhotoSelectionToggle(item.photo.path)
@@ -757,6 +837,7 @@ class MainActivity : FragmentActivity() {
         val imageView: ImageView,
         val missingView: TextView,
         val selectionOverlay: View,
+        val scoreView: TextView,
     ) : RecyclerView.ViewHolder(view) {
         var boundPhoto: GridPhoto? = null
         var loadRequested = false
@@ -764,7 +845,7 @@ class MainActivity : FragmentActivity() {
 
     private class HeaderViewHolder(val textView: TextView) : RecyclerView.ViewHolder(textView)
 
-    private data class GridPhoto(val path: String, val uniqueHash: String?, val fileSize: Long)
+    private data class GridPhoto(val path: String, val uniqueHash: String?, val fileSize: Long, val score: Float?)
 
     private data class CopySummary(val copied: Int, val skipped: Int, val missing: Int) {
         val message: String
@@ -782,6 +863,8 @@ class MainActivity : FragmentActivity() {
         const val FILTER_REQUEST = 1
         const val COPY_DESTINATION_REQUEST = 2
         const val SLIDER_REQUEST = 3
+        const val DATE_START = "date_start"
+        const val DATE_END = "date_end"
         val imageLoader = Executors.newFixedThreadPool(2)
     }
 }
