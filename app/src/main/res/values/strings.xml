@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="collection_scan_at_startup">Scan for new photos at startup</string>
+    <string name="collection_scan_now">Scan for new photos now</string>
+    <string name="collection_scan_warning">This scan adds new photos to the digiKam database. If 9x15 and desktop digiKam both change the database before syncing finishes, Syncthing may create a conflict copy. Changes from the two copies are not merged.</string>
+    <string name="collection_scan_running">Scanning for new photos…</string>
+    <string name="collection_scan_no_new">No new photos found.</string>
+    <string name="collection_scan_failed">Could not scan for new photos: %1$s</string>
+    <plurals name="collection_scan_added">
+        <item quantity="one">Added %d photo.</item>
+        <item quantity="other">Added %d photos.</item>
+    </plurals>
+    <plurals name="collection_scan_skipped">
+        <item quantity="one">Skipped %d unreadable or changing file.</item>
+        <item quantity="other">Skipped %d unreadable or changing files.</item>
+    </plurals>
+</resources>

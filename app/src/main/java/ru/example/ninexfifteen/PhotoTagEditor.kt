@@ -2,6 +2,9 @@ package ru.example.ninexfifteen
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.LeadingMarginSpan
 import android.widget.Toast
 
 internal object PhotoTagEditor {
@@ -22,24 +25,23 @@ internal object PhotoTagEditor {
         selection: DigikamLibrary.PhotoTagSelection,
         onSaved: () -> Unit,
     ) {
-        val tags = visibleTags(selection.tags)
-        val common = PhotoTags.common(selection.tagsByPhoto).intersect(tags.map { it.id }.toSet())
+        val rows = TagTree(selection.tags).rows
+        val visibleIds = rows.mapTo(mutableSetOf()) { it.tag.id }
+        val common = PhotoTags.common(selection.tagsByPhoto).intersect(visibleIds)
         val selected = common.toMutableSet()
-        val parents = selection.tags.associateBy { it.id }
-        val names = tags.map { tag ->
-            var depth = 0
-            var parent = tag.parentId
-            val visited = mutableSetOf<Long>()
-            while (parent != null && visited.add(parent)) {
-                depth++
-                parent = parents[parent]?.parentId
+        val names = rows.map { (tag, depth) ->
+            SpannableString(tag.name).apply {
+                if (depth > 0 && isNotEmpty()) {
+                    val indent = LeadingMarginSpan.Standard(PunkStyle.tagIndent(activity, depth))
+                    setSpan(indent, 0, length, Spanned.SPAN_PARAGRAPH)
+                }
             }
-            "  ".repeat(depth) + tag.name
         }.toTypedArray()
         AlertDialog.Builder(activity)
             .setTitle(if (paths.size == 1) "Photo tags" else "Common tags (${paths.size} photos) · Other tags kept")
-            .setMultiChoiceItems(names, BooleanArray(tags.size) { tags[it].id in common }) { _, index, checked ->
-                if (checked) selected.add(tags[index].id) else selected.remove(tags[index].id)
+            .setMultiChoiceItems(names, BooleanArray(rows.size) { rows[it].tag.id in common }) { _, index, checked ->
+                val id = rows[index].tag.id
+                if (checked) selected.add(id) else selected.remove(id)
             }
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
@@ -54,20 +56,6 @@ internal object PhotoTagEditor {
                 }.start()
             }
             .show()
-    }
-
-    private fun visibleTags(tags: List<DigikamLibrary.Tag>): List<DigikamLibrary.Tag> {
-        val byId = tags.associateBy { it.id }
-        fun isSystem(tag: DigikamLibrary.Tag): Boolean {
-            var current: DigikamLibrary.Tag? = tag
-            val visited = mutableSetOf<Long>()
-            while (current != null && visited.add(current.id)) {
-                if (current.name.startsWith("_Digikam_", ignoreCase = true)) return true
-                current = current.parentId?.let(byId::get)
-            }
-            return false
-        }
-        return tags.filterNot(::isSystem)
     }
 
     private fun showError(activity: Activity, message: String, error: Throwable) {

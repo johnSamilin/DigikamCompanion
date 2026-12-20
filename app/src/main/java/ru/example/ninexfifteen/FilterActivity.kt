@@ -185,13 +185,11 @@ class FilterActivity : FragmentActivity() {
                     statusView.text = "Unable to load filters: ${it.message}"
                     return@runOnUiThread
                 }
-                val allChildrenById = tags.groupBy { it.parentId }
-                val systemTagIds = systemTagIds(tags, allChildrenById)
-                selectedTagIds.removeAll(systemTagIds)
+                val tree = TagTree(tags)
+                selectedTagIds.removeAll(tree.systemTagIds)
                 saveSelectedTags()
-                val visibleTags = tags.filter { it.id !in systemTagIds }
-                childrenById = visibleTags.groupBy { it.parentId }
-                tagAdapter = TagAdapter(flattenTags(visibleTags), selectedTagIds, ::toggleTag)
+                childrenById = tree.rows.map(TagTree.Row::tag).groupBy(DigikamLibrary.Tag::parentId)
+                tagAdapter = TagAdapter(tree.rows, selectedTagIds, ::toggleTag)
                 tagsView.adapter = tagAdapter
                 if (!wallpaperTagsMode) {
                     childrenByAlbumId = albumChildren(albums)
@@ -205,30 +203,10 @@ class FilterActivity : FragmentActivity() {
         }.start()
     }
 
-    private fun flattenTags(tags: List<DigikamLibrary.Tag>): List<TreeTag> = buildList {
-        val tagIds = tags.mapTo(mutableSetOf()) { it.id }
-        fun addBranch(tag: DigikamLibrary.Tag, depth: Int) {
-            add(TreeTag(tag, depth))
-            childrenById[tag.id].orEmpty().forEach { addBranch(it, depth + 1) }
-        }
-        tags.filter { it.parentId !in tagIds }.forEach { addBranch(it, 0) }
-    }
-
-    private fun systemTagIds(
-        tags: List<DigikamLibrary.Tag>,
-        allChildrenById: Map<Long?, List<DigikamLibrary.Tag>>,
-    ): Set<Long> = buildSet {
-        fun addBranch(tag: DigikamLibrary.Tag) {
-            add(tag.id)
-            allChildrenById[tag.id].orEmpty().forEach(::addBranch)
-        }
-        tags.filter { it.name.startsWith("_Digikam_", ignoreCase = true) }.forEach(::addBranch)
-    }
-
     private fun toggleTag(tag: DigikamLibrary.Tag) {
         val subtree = buildSet {
             fun addChildren(current: DigikamLibrary.Tag) {
-                add(current.id)
+                if (!add(current.id)) return
                 childrenById[current.id].orEmpty().forEach(::addChildren)
             }
             addChildren(tag)
@@ -317,11 +295,10 @@ class FilterActivity : FragmentActivity() {
         })
     }
 
-    private data class TreeTag(val tag: DigikamLibrary.Tag, val depth: Int)
     private data class TreeAlbum(val album: DigikamLibrary.Album, val depth: Int)
 
     private class TagAdapter(
-        private val tags: List<TreeTag>,
+        private val tags: List<TagTree.Row>,
         private val selectedTagIds: Set<Long>,
         private val onTagClick: (DigikamLibrary.Tag) -> Unit,
     ) : RecyclerView.Adapter<TagViewHolder>() {
@@ -358,7 +335,7 @@ class FilterActivity : FragmentActivity() {
             holder.label.apply {
                 text = highlightedText(treeTag.tag.name, query)
                 val density = resources.displayMetrics.density
-                setPadding(((24 + treeTag.depth * 32) * density).toInt(), 0, 0, 0)
+                setPadding((24 * density).toInt() + PunkStyle.tagIndent(context, treeTag.depth), 0, 0, 0)
                 setOnClickListener { onTagClick(treeTag.tag) }
             }
             holder.checkBox.apply {

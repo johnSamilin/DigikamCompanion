@@ -84,6 +84,8 @@ object PunkStyle {
         )
     }
 
+    internal fun tagIndent(context: Context, depth: Int): Int = context.dp(depth * 32)
+
     private fun Context.dp(value: Int) =
         (value * resources.displayMetrics.density).toInt()
 }

@@ -27,6 +27,9 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.fragment.app.FragmentActivity
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import java.io.File
@@ -37,6 +40,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlinx.coroutines.launch
 
 internal fun photoGridSpanCount(orientation: Int): Int = when (orientation) {
     Configuration.ORIENTATION_LANDSCAPE -> 8
@@ -45,6 +49,7 @@ internal fun photoGridSpanCount(orientation: Int): Int = when (orientation) {
 
 class MainActivity : FragmentActivity() {
     private lateinit var statusView: TextView
+    private lateinit var scanStatusView: TextView
     private lateinit var loadingView: Button
     private lateinit var photoCountView: TextView
     private var gallerySearch: GallerySearch? = null
@@ -59,6 +64,8 @@ class MainActivity : FragmentActivity() {
     private var hasRequestedAllFilesAccess = false
     private var isLoading = false
     private var shouldReloadLibrary = true
+    private var startupScanHandled = false
+    private var lastCatalogRevision = 0L
     private var allPhotos = emptyList<DigikamLibrary.Photo>()
     private var thumbnailDatabasePath: String? = null
     private var librarySource: DigikamLibrary.Source? = null
@@ -83,6 +90,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startupScanHandled = savedInstanceState?.getBoolean(STARTUP_SCAN_HANDLED) == true && CollectionScan.state.value != null
+        lastCatalogRevision = CollectionScan.state.value?.catalogRevision ?: 0L
         gallerySearch = SearchEdition.createGallery(
             this, savedInstanceState, { librarySource }, ::loadPhotos, ::showPhotos, ::renderPhotos,
             { openFilters(showSearch = true) },
@@ -97,6 +106,11 @@ class MainActivity : FragmentActivity() {
             setPadding(48, 48, 48, 48)
             textSize = 18f
             PunkStyle.title(this)
+        }
+        scanStatusView = TextView(this).apply {
+            setPadding(24, 8, 24, 8)
+            visibility = View.GONE
+            PunkStyle.label(this)
         }
         loadingView = Button(this).apply {
             text = "Loading photos..."
@@ -224,6 +238,7 @@ class MainActivity : FragmentActivity() {
                 )
             }, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             addView(statusView)
+            addView(scanStatusView)
             addView(
                 loadingView,
                 FrameLayout.LayoutParams(
@@ -273,10 +288,16 @@ class MainActivity : FragmentActivity() {
                 ).apply { setMargins(48, 0, 0, 208) },
             )
         })
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                CollectionScan.state.collect(::showScanState)
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(STARTUP_SCAN_HANDLED, startupScanHandled)
         gallerySearch?.saveState(outState)
         activeDateRange?.let {
             outState.putString(DATE_START, it.start.toString())
@@ -294,6 +315,7 @@ class MainActivity : FragmentActivity() {
             shouldReloadLibrary = true
             showPhotos()
         }
+        showScanState(CollectionScan.state.value)
         checkAllFilesAccess()
     }
 
@@ -339,7 +361,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun loadPhotos() {
-        if (isLoading) return
+        if (isLoading) {
+            shouldReloadLibrary = true
+            return
+        }
 
         val requestedTree = AppSettings.rootFolderUri(this)
         gallerySearch?.cancelSearch()
@@ -353,28 +378,48 @@ class MainActivity : FragmentActivity() {
                 if (isDestroyed) return@runOnUiThread
                 isLoading = false
                 loadingView.visibility = View.GONE
-                if (requestedTree != AppSettings.rootFolderUri(this)) {
-                    loadPhotos()
-                    return@runOnUiThread
-                }
-                val library = result.getOrElse {
-                    statusView.visibility = View.VISIBLE
-                    statusView.text = "Unable to read digikam4.db: ${it.message}"
-                    return@runOnUiThread
-                }
-                if (library == null) {
-                    statusView.visibility = View.VISIBLE
-                    statusView.text = "digikam4.db was not found."
-                    return@runOnUiThread
-                }
+                try {
+                    if (requestedTree != AppSettings.rootFolderUri(this)) {
+                        shouldReloadLibrary = true
+                        return@runOnUiThread
+                    }
+                    val library = result.getOrElse {
+                        statusView.visibility = View.VISIBLE
+                        statusView.text = "Unable to read digikam4.db: ${it.message}"
+                        return@runOnUiThread
+                    }
+                    if (library == null) {
+                        statusView.visibility = View.VISIBLE
+                        statusView.text = "digikam4.db was not found."
+                        return@runOnUiThread
+                    }
 
-                allPhotos = library.photos
-                thumbnailDatabasePath = library.thumbnailDatabasePath
-                librarySource = library.source
-                showPhotos()
-                statusView.visibility = View.GONE
+                    allPhotos = library.photos
+                    thumbnailDatabasePath = library.thumbnailDatabasePath
+                    librarySource = library.source
+                    showPhotos()
+                    statusView.visibility = View.GONE
+                    if (!startupScanHandled) {
+                        startupScanHandled = true
+                        if (AppSettings.scanAtStartup(this)) CollectionScan.start(this)
+                    }
+                } finally {
+                    if (shouldReloadLibrary) checkAllFilesAccess()
+                }
             }
         }.start()
+    }
+
+    private fun showScanState(state: CollectionScan.State?) {
+        val matchingState = state?.takeIf { it.tree == AppSettings.rootFolderUri(this) }
+        scanStatusView.visibility = if (matchingState != null) View.VISIBLE else View.GONE
+        if (matchingState == null) return
+        scanStatusView.text = matchingState.message(this)
+        if (matchingState.catalogRevision != lastCatalogRevision) {
+            lastCatalogRevision = matchingState.catalogRevision
+            shouldReloadLibrary = true
+            if (!isLoading) checkAllFilesAccess()
+        }
     }
 
     private fun showMenu(anchor: View) {
@@ -865,6 +910,7 @@ class MainActivity : FragmentActivity() {
         const val SLIDER_REQUEST = 3
         const val DATE_START = "date_start"
         const val DATE_END = "date_end"
+        const val STARTUP_SCAN_HANDLED = "startup_scan_handled"
         val imageLoader = Executors.newFixedThreadPool(2)
     }
 }

@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -154,27 +156,22 @@ class DigikamLibrary(private val context: Context) {
                         if (cursor.moveToFirst()) cursor.getLong(0) else 1L
                     }
                     val albums = mutableMapOf<String, Long>()
-                    photos.map(PhotoSorting.SortedPhoto::folder).distinct().forEach { folder ->
-                        val path = "/$folder"
-                        val albumId = database.rawQuery(
-                            "SELECT id FROM Albums WHERE relativePath = ? LIMIT 1",
-                            arrayOf(path),
-                        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
-                            ?: nextId(database, "Albums").also { id ->
-                                database.insertOrThrow("Albums", null, ContentValues().apply {
-                                    put("id", id)
-                                    put("albumRoot", albumRoot)
-                                    put("relativePath", path)
-                                })
-                            }
-                        albums[folder] = albumId
-                    }
-                    photos.forEach { photo ->
+                    var added = 0
+                    for (photo in photos) {
+                        val album = albums.getOrPut(photo.folder) {
+                            findOrCreateDigikamAlbum(database, albumRoot, "/${photo.folder}")
+                        }
+                        // Discovery may have registered the file after Sort Photos moved it.
+                        val exists = database.rawQuery(
+                            "SELECT 1 FROM Images WHERE album = ? AND name = ? LIMIT 1",
+                            arrayOf(album.toString(), photo.file.name),
+                        ).use { it.moveToFirst() }
+                        if (exists) continue
                         val imageId = nextId(database, "Images")
                         database.insertOrThrow("Images", null, ContentValues().apply {
                             put("id", imageId)
                             put("name", photo.file.name)
-                            put("album", albums.getValue(photo.folder))
+                            put("album", album)
                             put("modificationDate", photo.file.lastModified().toDigikamDate())
                             put("fileSize", photo.file.length())
                             put("uniqueHash", "${photo.folder}/${photo.file.name}:${photo.file.lastModified()}:${photo.file.length()}")
@@ -192,13 +189,27 @@ class DigikamLibrary(private val context: Context) {
                             put("width", 0)
                             put("height", 0)
                         })
+                        added++
                     }
                     database.setTransactionSuccessful()
-                    return photos.size
+                    return added
                 } finally {
                     database.endTransaction()
                 }
             }
+        }
+    }
+
+    internal fun discoverPhotos(tree: Uri?): DigikamCollectionImporter.Result {
+        check(AppSettings.hasLibraryAccess(context)) { "Access to photo files is required." }
+        check(tree?.authority == EXTERNAL_STORAGE_AUTHORITY) { "Select a local collection folder first." }
+        val root = AppSettings.rootFolder(tree)
+        val database = root.resolve(DATABASE_NAME)
+        check(Files.isRegularFile(database.toPath(), LinkOption.NOFOLLOW_LINKS) && database.canWrite()) {
+            "The selected folder must contain a writable $DATABASE_NAME."
+        }
+        return DigikamCollectionImporter(root, database).scan {
+            check(AppSettings.rootFolderUri(context) == tree) { "The selected collection changed during the scan." }
         }
     }
 
@@ -324,8 +335,9 @@ class DigikamLibrary(private val context: Context) {
         ?.let(::DirectDatabaseFile)
 
     private fun findDatabaseInTree(treeUri: Uri): DatabaseFile? {
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val documentIds = ArrayDeque<String>()
-        documentIds.add(DocumentsContract.getTreeDocumentId(treeUri))
+        documentIds.add(rootId)
 
         while (documentIds.isNotEmpty()) {
             val parentId = documentIds.removeFirst()
@@ -339,6 +351,12 @@ class DigikamLibrary(private val context: Context) {
                     val documentId = cursor.getString(idIndex)
                     if (cursor.getString(nameIndex) == DATABASE_NAME) {
                         val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                        if (parentId == rootId && treeUri.authority == EXTERNAL_STORAGE_AUTHORITY &&
+                            AppSettings.hasLibraryAccess(context)
+                        ) {
+                            val direct = AppSettings.rootFolder(treeUri).resolve(DATABASE_NAME)
+                            if (direct.isFile && direct.canRead()) return DirectDatabaseFile(direct, documentUri.toString())
+                        }
                         return CachedDatabaseFile(copyToCache(documentUri), documentUri)
                     }
                     if (cursor.getString(mimeTypeIndex) == DocumentsContract.Document.MIME_TYPE_DIR) {
@@ -385,9 +403,8 @@ class DigikamLibrary(private val context: Context) {
         val key: String
     }
 
-    private class DirectDatabaseFile(private val file: File) : DatabaseFile {
+    private class DirectDatabaseFile(file: File, override val key: String = file.absolutePath) : DatabaseFile {
         override val path = file.path
-        override val key = file.absolutePath
         override fun close() = Unit
     }
 
@@ -400,6 +417,7 @@ class DigikamLibrary(private val context: Context) {
     }
 
     private companion object {
+        const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         const val DATABASE_NAME = "digikam4.db"
         const val THUMBNAIL_DATABASE_NAME = "thumbnails-digikam.db"
         val PROJECTION = arrayOf(

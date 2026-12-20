@@ -1,12 +1,12 @@
 package ru.example.ninexfifteen
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -14,22 +14,32 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 
-class SettingsActivity : Activity() {
+class SettingsActivity : ComponentActivity() {
     private lateinit var rootFolderView: TextView
     private lateinit var statisticsView: TextView
+    private lateinit var scanButton: Button
+    private lateinit var scanStatusView: TextView
     private lateinit var photoSortingView: TextView
     private lateinit var wallpaperTagsView: TextView
     private lateinit var wallpaperFrequencyGroup: RadioGroup
     private lateinit var wallpaperRotationSwitch: Switch
     private lateinit var changeNowButton: Button
     private var isLoadingStatistics = false
+    private var statisticsReloadPending = false
+    private var lastCatalogRevision = 0L
     private var isSortingPhotos = false
     private var photoSortingPlan: PhotoSorting.Plan? = null
     private var isRestoringWallpaperUi = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastCatalogRevision = CollectionScan.state.value?.catalogRevision ?: 0L
         rootFolderView = TextView(this).apply {
             textSize = 16f
             PunkStyle.outlined(this)
@@ -114,6 +124,27 @@ class SettingsActivity : Activity() {
                 PunkStyle.title(this)
             })
             addView(statisticsView)
+            addView(Switch(this@SettingsActivity).apply {
+                setText(R.string.collection_scan_at_startup)
+                PunkStyle.label(this)
+                isChecked = AppSettings.scanAtStartup(this@SettingsActivity)
+                setOnCheckedChangeListener { _, enabled ->
+                    AppSettings.saveScanAtStartup(this@SettingsActivity, enabled)
+                }
+            })
+            addView(scanWarning())
+            scanButton = Button(this@SettingsActivity).apply {
+                setText(R.string.collection_scan_now)
+                PunkStyle.button(this)
+                setOnClickListener { CollectionScan.start(this@SettingsActivity) }
+            }
+            addView(scanButton, buttonLayoutParams())
+            addView(scanWarning())
+            scanStatusView = TextView(this@SettingsActivity).apply {
+                setPadding(0, 8, 0, 0)
+                PunkStyle.label(this)
+            }
+            addView(scanStatusView)
             addView(TextView(this@SettingsActivity).apply {
                 text = "Sort photos"
                 textSize = 18f
@@ -175,6 +206,11 @@ class SettingsActivity : Activity() {
         showRootFolder()
         showWallpaperRotation()
         photoSortingView.text = "Select a root folder, then analyze DCIM."
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                CollectionScan.state.collect(::showScanState)
+            }
+        }
     }
 
     override fun onResume() {
@@ -197,6 +233,7 @@ class SettingsActivity : Activity() {
         contentResolver.takePersistableUriPermission(folderUri, permissions)
         AppSettings.saveRootFolderUri(this, folderUri)
         showRootFolder()
+        showScanState(CollectionScan.state.value)
         loadStatistics()
     }
 
@@ -234,15 +271,42 @@ class SettingsActivity : Activity() {
         return documentId.replaceFirst("primary:", "/storage/emulated/0/")
     }
 
+    private fun scanWarning() = TextView(this).apply {
+        setText(R.string.collection_scan_warning)
+        PunkStyle.label(this)
+        setPadding(0, 4, 0, 12)
+    }
+
+    private fun showScanState(state: CollectionScan.State?) {
+        scanButton.isEnabled = state !is CollectionScan.State.Running
+        val matchingState = state?.takeIf { it.tree == AppSettings.rootFolderUri(this) }
+        scanStatusView.visibility = if (matchingState != null) View.VISIBLE else View.GONE
+        if (matchingState == null) return
+        scanStatusView.text = matchingState.message(this)
+        if (matchingState.catalogRevision != lastCatalogRevision) {
+            lastCatalogRevision = matchingState.catalogRevision
+            loadStatistics()
+        }
+    }
+
     private fun loadStatistics() {
-        if (isLoadingStatistics) return
+        if (isLoadingStatistics) {
+            statisticsReloadPending = true
+            return
+        }
 
         isLoadingStatistics = true
         statisticsView.text = "Loading statistics..."
         Thread {
             val result = runCatching { DigikamLibrary(this).load() }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 isLoadingStatistics = false
+                if (statisticsReloadPending) {
+                    statisticsReloadPending = false
+                    loadStatistics()
+                    return@runOnUiThread
+                }
                 val library = result.getOrElse {
                     statisticsView.text = "Unable to read digikam4.db: ${it.message}"
                     return@runOnUiThread

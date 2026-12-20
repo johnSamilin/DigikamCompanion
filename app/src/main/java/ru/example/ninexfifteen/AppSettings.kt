@@ -14,6 +14,7 @@ object AppSettings {
     private const val ROOT_FOLDER_KEY = "root_folder"
     private const val SELECTED_TAG_IDS_KEY = "selected_tag_ids"
     private const val SELECTED_ALBUM_IDS_KEY = "selected_album_ids"
+    private const val SCAN_AT_STARTUP_KEY = "scan_at_startup"
     private const val WALLPAPER_ROTATION_ENABLED_KEY = "wallpaper_rotation_enabled"
     private const val WALLPAPER_ROTATION_TAG_IDS_KEY = "wallpaper_rotation_tag_ids"
     private const val WALLPAPER_ROTATION_FREQUENCY_DAYS_KEY = "wallpaper_rotation_frequency_days"
@@ -67,6 +68,12 @@ object AppSettings {
 
     fun saveSelectedAlbumIds(context: Context, albumIds: Set<Long>) {
         saveIds(context, SELECTED_ALBUM_IDS_KEY, albumIds)
+    }
+
+    fun scanAtStartup(context: Context): Boolean = preferences(context).getBoolean(SCAN_AT_STARTUP_KEY, false)
+
+    fun saveScanAtStartup(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(SCAN_AT_STARTUP_KEY, enabled).apply()
     }
 
     fun wallpaperRotationEnabled(context: Context): Boolean = preferences(context)
