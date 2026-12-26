@@ -1,4 +1,4 @@
-This is an android app that can read [Digikam](https://www.digikam.org/)'s database. With this app you can view photos filtered by tags and\or albums which you have assigned using Digikam.
+9x15 is a companion for [digiKam](https://www.digikam.org/) on Android and Ubuntu. Browse a local copy of your photo catalog and filter photos by date, tag or album.
 
 [Feature comparison](https://johnsamilin.github.io/?note=%D0%91%D0%BB%D0%BE%D0%B3%2FDigikam+Companion+aka+9x15%2FdigiKam+vs+9x15+Feature+Comparison.html)
 
@@ -22,6 +22,35 @@ Run one of these commands from the repository root:
 For release builds, use `:app:assembleStandardRelease` or `:app:assembleSemanticRelease`. Both produce unsigned APKs unless release signing is configured.
 
 Both editions use the same application ID. Install one over the other to keep app settings, provided both APKs use the same signing key and Android accepts the version. The standard edition does not bundle the model or ONNX Runtime. When switching back to the semantic edition, tap **Update index** to pick up changes and resume periodic indexing.
+
+## Build an Ubuntu package
+
+From the repository root with Docker and Buildx running:
+
+```sh
+# Ubuntu 22.04
+docker buildx build --platform linux/amd64 -f docker/deb.Dockerfile \
+  --target artifact --output type=local,dest=dist .
+
+# Ubuntu 26.04
+docker buildx build --platform linux/amd64 -f docker/deb.Dockerfile \
+  --build-arg UBUNTU_VERSION=26.04 --build-arg DEB_RELEASE=1+ubuntu26.04 \
+  --target artifact --output type=local,dest=dist .
+```
+
+The build runs the desktop tests and checks installation and launch in a clean container matching the target Ubuntu release. Install the package for your Ubuntu release (amd64):
+
+```sh
+# Ubuntu 22.04
+sudo apt install ./dist/ninexfifteen_2.3.2-1_amd64.deb
+
+# Ubuntu 26.04
+sudo apt install ./dist/ninexfifteen_2.3.2-1+ubuntu26.04_amd64.deb
+```
+
+Launch **9x15** from the app menu and select the folder containing your photos and `digikam4.db` in the system folder picker. The app follows the desktop's X11/XWayland scaling settings. Gallery and filter views read the catalog. In the viewer, changing a checkbox immediately saves that photo's tag assignment to a writable catalog. Remove the app with `sudo apt remove ninexfifteen`.
+
+On a touchscreen, drag vertically to scroll the gallery or tag lists, and tap a photo to open it. In the viewer, swipe left or right at 100% to change photos. Use **+**, **−**, or **Fit** to change the zoom and drag to pan while zoomed in.
 
 ## Semantic photo search (`semantic` edition)
 

@@ -6,8 +6,8 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
 }
 
 dependencies {

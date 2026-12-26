@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>9×15 — Android and Ubuntu mockups</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --board: #171b17; --board-ink: #f0f2e9; --board-muted: #a8b2a7;
+      --line: #3a453b; --lime: #c5fb58; --acid: #00ff00;
+      --paper: #fbfaf5; --ink: #191b17; --muted: #565d51; --rule: #d6d9ce;
+      --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+      --sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--sans); color: var(--board-ink); background: var(--board); }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .45; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #67871b; outline-offset: 3px; }
+    a { color: inherit; }
+    [hidden] { display: none !important; }
+    .icons { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .icon { width: 16px; height: 16px; flex: 0 0 auto; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .wrap { width: min(1376px, 100% - 64px); margin-inline: auto; }
+    .masthead { border-bottom: 1px solid var(--line); }
+    .masthead .wrap { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 14px; }
+    .masthead strong { font: 800 14px var(--mono); letter-spacing: .04em; }
+    .masthead strong span { color: var(--lime); margin-right: 9px; }
+    .masthead a { color: var(--board-muted); text-underline-offset: 3px; font-size: 12px; }
+    .intro { display: grid; grid-template-columns: 1fr minmax(230px, 355px); gap: 24px; align-items: end; padding-block: 34px 25px; }
+    .kicker { margin: 0 0 8px; color: var(--lime); font: 700 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(34px, 5.2vw, 72px); font-weight: 850; line-height: 1; letter-spacing: -.055em; }
+    .intro p:last-child { margin: 0; color: var(--board-muted); font-size: 13px; line-height: 1.55; }
+    .sections { display: flex; flex-wrap: wrap; gap: 7px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+    .sections button, .state-picker button { padding: 8px 13px; background: transparent; border: 1px solid var(--line); color: var(--board-ink); font-size: 12px; }
+    .sections button[aria-current="page"], .state-picker button[aria-pressed="true"] { background: var(--lime); color: #171b17; border-color: var(--lime); font-weight: 750; }
+    .state-picker { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 0 16px; }
+    .state-picker button { padding-block: 5px; }
+    .stage { background-image: radial-gradient(#344034 1px, transparent 1px); background-size: 16px 16px; border-bottom: 1px solid var(--line); padding-block: 16px 22px; }
+    .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(278px, 324px); gap: clamp(16px, 2.5vw, 38px); align-items: start; }
+    .board { margin: 0; min-width: 0; }
+    .board-label { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-bottom: 9px; color: var(--board-muted); font: 10px var(--mono); }
+    .board-label strong { color: var(--board-ink); font-size: 11px; letter-spacing: .12em; }
+    .board-label strong::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; background: var(--lime); }
+    figcaption p { margin: 10px 0 0; color: var(--board-muted); font-size: 12px; line-height: 1.45; }
+    .device { color-scheme: light; color: var(--ink); background: var(--paper); height: 548px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left; }
+    .desktop { border: 2px solid #090b09; box-shadow: 0 10px 28px #080a08; border-radius: 9px 9px 3px 3px; }
+    .phone { border: 5px solid #090b09; border-radius: 24px; box-shadow: 0 10px 25px #080a08; }
+    .chrome { background: #282b27; color: #eceee7; display: flex; align-items: center; position: relative; justify-content: center; flex: 0 0 31px; font-size: 11px; font-weight: 750; }
+    .win-controls { display: flex; position: absolute; right: 9px; gap: 12px; }
+    .win-controls span:last-child { color: #fb9873; }
+    .phone-top { display: flex; justify-content: space-between; padding: 7px 13px 5px; font: 700 10px var(--mono); flex: 0 0 auto; }
+    .phone-home { background: var(--paper); flex: 0 0 12px; display: grid; place-items: center; }
+    .phone-home::after { content: ''; width: 80px; height: 3px; border-radius: 4px; background: #282b27; }
+    .screen { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+    .screen-content { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+    .head { min-height: 55px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 2px solid var(--ink); }
+    .desktop .head { padding-inline: 17px; }
+    .head-start, .head-actions, .wordmark, .btn { display: inline-flex; align-items: center; gap: 7px; }
+    .head-start { min-width: 0; }
+    .head h2 { font-size: 19px; line-height: 1.1; margin: 0; letter-spacing: -.04em; }
+    .head .sub { font: 10px var(--mono); color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+    .wordmark { font-size: 25px; font-weight: 900; letter-spacing: -.1em; line-height: 1; }
+    .brand-icon { width: 20px; height: 22px; padding: 1px; border: 1.5px solid currentColor; transform: rotate(-7deg); }
+    .btn { min-height: 29px; padding: 5px 9px; justify-content: center; color: var(--ink); background: var(--paper); border: 1.5px solid var(--ink); font-size: 11px; font-weight: 770; line-height: 1.15; white-space: nowrap; }
+    .btn.strong { background: var(--acid); box-shadow: 2px 2px 0 var(--ink); }
+    .btn.icon-only { padding: 5px; min-width: 29px; }
+    .btn:hover:not(:disabled) { background: #ddf8bf; }
+    .btn.strong:hover:not(:disabled) { background: #8dff50; }
+    .phone .btn { min-height: 35px; }
+    .phone .icon-only { min-width: 35px; }
+    .marker { font: 700 9px var(--mono); letter-spacing: .11em; text-transform: uppercase; color: var(--muted); }
+    .badge { border: 1px solid var(--ink); padding: 3px 5px; font: 700 9px var(--mono); color: var(--ink); white-space: nowrap; }
+    .badge.hatch, .filter-tab.active { background: repeating-linear-gradient(135deg, #d8ffcd 0 4px, #acffa1 4px 5px, #d8ffcd 5px 8px); }
+    .gallery { display: grid; grid-template-columns: minmax(122px, 20%) minmax(0, 1fr); min-height: 100%; }
+    .phone .gallery { display: block; }
+    .rail { padding: 16px 12px; border-right: 1px solid var(--rule); background: #f1f1e9; }
+    .rail h3 { margin: 4px 0 7px; font-size: 14px; letter-spacing: -.04em; }
+    .rail .btn { margin: 14px 0 20px; max-width: 100%; white-space: normal; text-align: left; }
+    .rail .path { overflow-wrap: anywhere; }
+    .rail .marker:not(:first-child) { margin-top: 10px; }
+    .rail .rail-filter { display: block; margin-top: 6px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+    .path { font: 10px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+    .grid-content { padding: 12px 16px 16px; min-width: 0; }
+    .phone .grid-content { padding: 10px 9px 12px; }
+    .gallery-intro { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; }
+    .gallery-intro h3 { margin: 0; font-size: 25px; line-height: 1; letter-spacing: -.065em; }
+    .gallery-intro .path { margin-top: 4px; }
+    .phone .gallery-intro h3 { font-size: 20px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .month { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--ink); margin: 4px 0 6px; padding: 6px 0 0; }
+    .month b { font-size: 11px; }
+    .photos { margin: 0 0 12px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+    .phone .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .photo { background: #dee3d6; border: 0; display: block; position: relative; padding: 0; min-width: 0; aspect-ratio: 1 / .9; }
+    .photo:not(:disabled):hover { outline: 2px solid var(--ink); outline-offset: -2px; }
+    .photo img { display: block; object-fit: cover; width: 100%; height: 100%; }
+    .photo.selected::after { position: absolute; inset: 0; content: ''; border: 3px solid var(--acid); pointer-events: none; }
+    .photo-check { position: absolute; top: 5px; left: 5px; width: 16px; height: 16px; display: grid; place-items: center; background: var(--paper); border: 1.5px solid var(--ink); font: 900 11px var(--mono); }
+    .selected .photo-check { background: var(--acid); }
+    .action-bar { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 8px 12px; border-top: 1.5px solid var(--ink); background: var(--paper); flex: 0 0 auto; }
+    .action-bar strong { font-size: 12px; }
+    .selection-start { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .phone .action-bar { padding-inline: 8px; }
+    .phone .action-bar .btn { padding-inline: 6px; }
+    .phone .selection-bar { flex-wrap: wrap; }
+    .phone .selection-start, .phone .selection-bar > .head-actions { width: 100%; }
+    .phone .selection-start strong, .phone .selection-bar > .head-actions .btn { flex: 1; }
+    .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 32%); min-height: 100%; }
+    .phone .filters { display: block; }
+    .filter-main, .filter-side { padding: 14px 17px; }
+    .phone .filter-main { padding: 11px; }
+    .filter-side { background: #f1f1e9; border-left: 1px solid var(--rule); }
+    .filter-side h3 { margin: 5px 0 10px; font-size: 15px; }
+    .filter-tabs { display: flex; }
+    .filter-tab { flex: 1; padding: 8px; font-size: 12px; font-weight: 800; background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+    .filter-tab + .filter-tab { border-left: 0; }
+    .search { display: flex; align-items: center; gap: 7px; padding: 7px; margin: 10px 0 6px; border: 1px solid var(--ink); }
+    .search input { width: 100%; border: 0; background: transparent; color: var(--ink); font-size: 12px; }
+    .tree-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 2px 5px calc(var(--depth) * 16px + 2px); border-bottom: 1px solid var(--rule); min-height: 32px; font-size: 12px; }
+    .tree-row span:first-child { display: flex; align-items: center; gap: 7px; }
+    .tree-row input { accent-color: var(--acid); width: 15px; height: 15px; margin: 0; }
+    .filter-summary { margin: 14px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+    .date-fields { display: grid; gap: 8px; margin-top: 12px; }
+    .date-fields label { display: grid; gap: 4px; font-size: 12px; }
+    .date-fields input { width: 100%; padding: 6px; border: 1px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 12px; }
+    .viewer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(138px, 22%); height: 100%; }
+    .desktop .viewer.full-view { grid-template-columns: minmax(0, 1fr); }
+    .phone .viewer { display: flex; flex-direction: column; }
+    .image-stage { background: #20241f; color: #fff; display: grid; place-items: center; overflow: hidden; position: relative; min-height: 0; }
+    .viewer-image { width: 100%; height: 100%; min-height: 0; object-fit: contain; display: block; transform-origin: center; user-select: none; }
+    .viewer-image.zoomed { cursor: grab; touch-action: none; }
+    .phone .image-stage { flex: 1; }
+    .viewer-tags { padding: 11px; background: #f1f1e9; min-width: 0; overflow: auto; }
+    .viewer-tags h3 { margin: 0; font-size: 14px; }
+    .viewer-tags p { margin: 4px 0; font-size: 10px; color: var(--muted); }
+    .viewer-tags [role="status"] { min-height: 14px; }
+    .phone .viewer-tags { max-height: 43%; }
+    .viewer-tags .tree-row { min-height: 26px; }
+    .viewer-arrows { display: flex; justify-content: space-between; position: absolute; inset: 50% 7px auto; transform: translateY(-50%); pointer-events: none; }
+    .viewer-arrows button { pointer-events: auto; }
+    .settings { max-width: 600px; margin-inline: auto; padding: 16px 18px; }
+    .phone .settings { padding: 11px; }
+    .setting-row { border: 1px solid var(--ink); padding: 11px; margin-bottom: 9px; background: #fff; }
+    .setting-row h3 { font-size: 14px; margin: 0 0 5px; }
+    .setting-row p { font-size: 11px; line-height: 1.45; margin: 5px 0; color: var(--muted); }
+    .setting-row .btn { margin-top: 6px; }
+    .setting-row .notice { border-left: 2px solid #b44a35; padding-left: 7px; }
+    .setting-row label { display: inline-flex; align-items: center; gap: 6px; font-weight: 730; font-size: 12px; }
+    .setting-row input { accent-color: var(--acid); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 9px 0 0; }
+    .stats div { background: #eef0e8; padding: 7px; font-size: 10px; color: var(--muted); }
+    .stats b { display: block; color: var(--ink); font-size: 17px; }
+    .empty-layout { height: 100%; min-height: 240px; display: grid; place-items: center; padding: 13px; background-image: radial-gradient(#d4d9cb 1px, transparent 1px); background-size: 12px 12px; }
+    .empty-card { width: min(100%, 350px); background: var(--paper); padding: 18px; border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--ink); }
+    .empty-card .icon { width: 24px; height: 24px; }
+    .empty-card h3 { font-size: 21px; letter-spacing: -.06em; margin: 8px 0 5px; }
+    .empty-card p { font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .empty-card.error { border-left: 6px solid #b44a35; }
+    .sheet-wrap { position: absolute; z-index: 3; inset: 0; background: #1820158c; display: grid; place-items: center; padding: 13px; }
+    .phone .sheet-wrap { align-items: end; }
+    .sheet-wrap .empty-card { width: min(100%, 340px); }
+    .toast { position: absolute; z-index: 2; bottom: 53px; right: 8px; left: 8px; background: #242923; color: #fff; padding: 8px; font-size: 11px; border: 1px solid #c5fb58; }
+    .notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 17px 0 22px; }
+    .notes article { border-top: 1px solid var(--line); padding-top: 11px; }
+    .notes h2 { margin: 3px 0 5px; font-size: 15px; }
+    .notes p:last-child { margin: 0; color: var(--board-muted); font-size: 12px; line-height: 1.5; }
+    .credits { color: var(--board-muted); font-size: 11px; padding: 0 0 20px; }
+    .credits summary { cursor: pointer; }
+    .credits ul { display: flex; flex-wrap: wrap; gap: 4px 18px; padding-left: 20px; }
+    @media (max-width: 1050px) {
+      .photos { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .pair { grid-template-columns: minmax(0, 1fr) minmax(278px, 300px); }
+    }
+    @media (max-width: 850px) {
+      .wrap { width: calc(100% - 32px); }
+      .pair { grid-template-columns: minmax(0, 1fr); }
+      .board.phone-board { width: min(100%, 340px); }
+      .intro { grid-template-columns: 1fr; gap: 10px; padding-block: 20px 16px; }
+    }
+    @media (max-width: 510px) {
+      .notes { grid-template-columns: 1fr; }
+      .desktop .gallery, .desktop .filters { display: block; }
+      .desktop .rail, .desktop .filter-side { display: none; }
+      .desktop .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .desktop .head { padding-inline: 6px; }
+      .desktop .head .btn { padding-inline: 5px; }
+      .desktop .viewer { grid-template-columns: minmax(0, 1fr) 110px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="landscape" viewBox="0 0 24 24"><path d="M3 20 9 10l4 5 3-8 5 13Z"/><circle cx="6" cy="6" r="2"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></symbol>
+    <symbol id="filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v5l-4 2v-7z"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6M8 12h12"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5 5"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12"/><path d="M16 8V4H4v12h4"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M7 11H4v10h16V11h-3"/></symbol>
+    <symbol id="fullscreen" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="warn" viewBox="0 0 24 24"><path d="M12 3 2 21h20zM12 9v5m0 3v.1"/></symbol>
+  </svg>
+
+  <header class="masthead"><div class="wrap"><strong><span>9×15</span> COMPOSE MULTIPLATFORM</strong><a href="9x15%20Multiplatform%20Build%20Plan.html">Build plan ↗</a></div></header>
+  <main>
+    <div class="wrap">
+      <div class="intro">
+        <div><p class="kicker">Screen mockups · first release</p><h1>One library.<br>Two platforms.</h1></div>
+        <p>Explore the same photo library on Ubuntu and Android. Try the screens side by side. Photo data, tag changes and system dialogs are simulated.</p>
+      </div>
+      <nav class="sections" aria-label="Mockup screens" id="sections"></nav>
+    </div>
+    <section class="stage" aria-label="Ubuntu and Android comparison">
+      <div class="wrap">
+        <div id="state-picker" class="state-picker" hidden></div>
+        <div class="pair">
+          <figure class="board">
+            <div class="board-label"><strong>UBUNTU</strong><span>Desktop window</span></div>
+            <div class="device desktop"><div class="chrome">9x15<span aria-hidden="true" class="win-controls"><span>−</span><span>□</span><span>×</span></span></div><div class="screen" id="desktop"></div></div>
+            <figcaption><p id="desktop-caption"></p></figcaption>
+          </figure>
+          <figure class="board phone-board">
+            <div class="board-label"><strong>ANDROID</strong><span>Portrait layout</span></div>
+            <div class="device phone"><div class="phone-top" aria-hidden="true"><span>9:41</span><span>▴▴▴ ▰</span></div><div class="screen" id="android"></div><div class="phone-home" aria-hidden="true"></div></div>
+            <figcaption><p id="android-caption"></p></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section class="notes wrap" aria-label="Design notes">
+      <article><p class="kicker">01 / Shared</p><h2>Browse, filter and view</h2><p>Photo grid, date and hierarchy filters, and a zoomable viewer. The desktop sidebar becomes a panel below the photo on Android.</p></article>
+      <article><p class="kicker">02 / Tag edits</p><h2>Save on every toggle</h2><p>Each viewer checkbox changes one tag on the open photo. Filter checkboxes still select descendants. Concurrent edits to synced copies can cause conflicts.</p></article>
+      <article><p class="kicker">03 / Platform features</p><h2>Android discovers new photos</h2><p>Both Android scan controls warn about Syncthing. Ubuntu writes photo tags but does not scan for new items. If system sharing is unavailable on Ubuntu, open the containing folder instead.</p></article>
+    </section>
+    <details class="credits wrap"><summary>Demo photo credits</summary><ul id="credits"></ul></details>
+  </main>
+
+  <script>
+    const screens = {
+      gallery: ['Gallery', 'Wide photo grid, photo count and quick access to filters.', 'Compact monthly grid with selection and sharing controls.'],
+      filters: ['Filters', 'Filter by tag, album or date with a live selection summary.', 'The same filters on a dedicated screen, with search in each tree.'],
+      viewer: ['Viewer', 'Zoom and pan the image. Change its tags directly in the sidebar.', 'The tag tree sits below the photo. Each edit is saved immediately.'],
+      library: ['Library', 'Absolute collection path. Browsing is read-only; the viewer can save tags.', 'Folder access and both discovery controls with Syncthing warnings.'],
+      setup: ['First launch', 'Open a collection with the Ubuntu folder picker.', 'Use the Android folder picker or restore access when permission is missing.'],
+    };
+    const setupStates = { welcome: 'No library', loading: 'Loading', missing: 'Missing database', empty: 'Empty library', denied: 'No access' };
+    const icon = name => `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
+    const escapeHTML = value => String(value).replace(/[&<>"']/g, token => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[token]);
+    const btn = (action, label, {glyph, primary, only, disabled} = {}) =>
+      `<button class="btn${primary ? ' strong' : ''}${only ? ' icon-only' : ''}" type="button" data-action="${action}" ${only ? `aria-label="${label}" title="${label}"` : ''} ${disabled ? 'disabled' : ''}>${glyph ? icon(glyph) : ''}${only ? '' : label}</button>`;
+    const folder = platform => platform === 'desktop' ? '/home/alex/Pictures/digiKam' : 'Internal storage / Pictures / digiKam';
+    const state = {
+      screen: 'gallery', setup: 'welcome', filterTab: 'tags', search: '', filter: null, draft: null,
+      select: false, chosen: new Set(), photo: 0, fullscreen: false, zoom: 1, pan: {x: 0, y: 0}, dialog: null,
+      autoScan: false, scan: 'idle', toast: null, viewerPhotos: [], tagMessage: '',
+    };
+    const tags = [
+      ['travel', 'Travel'], ['mountains', 'Mountains', 'travel'], ['coast', 'Coast', 'travel'], ['forest', 'Forest', 'travel'],
+      ['nature', 'Nature'], ['water', 'Water', 'nature'], ['wildlife', 'Wildlife', 'nature'], ['favorites', 'Favorites'],
+    ];
+    const albums = [['dec', 'December', '/2026/12'], ['nov', 'November', '/2026/11']];
+    const albumTree = [['year', '2026', null, '/2026'], ...albums.map(([id, month, path]) => [id, month, 'year', path])];
+    const media = [
+      [1018,'Mountain valley','12-18','dec',['mountains','favorites'],'Andrew Ridley','Kt5hRENuotI'],
+      [1015,'Fjord from above','12-18','dec',['mountains','water'],'Alexey Topolyanskiy','-oWyJoSqBRM'],
+      [1043,'Forest below granite cliffs','12-16','dec',['mountains','forest'],'Christian Joudrey','mWRR1xj95hg'],
+      [1016,'Red rock canyon','12-14','dec',['mountains'],'Philippe Wuyts','_h7aBovKia4'],
+      [1036,'Snow-covered peaks','12-14','dec',['mountains'],'Wolfgang Lutz','yOujaSETXlo'],
+      [1049,'Island reflected in water','12-09','dec',['coast','water'],'Rosan Harmens','Sd8O2SgKDJA'],
+      [1056,'Cloudscape','11-26','nov',[],'Susanne Feldt','SIoHky3TPeo'],
+      [1040,'Castle above the forest','11-21','nov',['forest'],'Rachel Davis','tn2rBnvIl9I'],
+      [1050,'Coastal cliffs','11-16','nov',['coast','water'],'Joseph Barrientos','xcC5ozHk_N8'],
+      [1069,'Orange jellyfish','11-08','nov',['wildlife','water'],'Marat Gilyadzinov','wpTWYBll4_w'],
+    ];
+    const photos = media.map(([id, label, day, album, photoTags], index) => ({
+      id, label, date: `2026-${day}`, album, tags: photoTags, index, src: `multiplatform-mockups-media/${id}.jpg`,
+      filename: `DSC_${4712 - index}.jpg`,
+    }));
+    const cleanFilter = () => ({tags: new Set(), albums: new Set(), from: '', to: ''});
+    state.filter = cleanFilter();
+    state.draft = cleanFilter();
+    const elements = {desktop: document.getElementById('desktop'), android: document.getElementById('android')};
+    const children = (tree, id) => tree.filter(row => row[2] === id).map(row => row[0]);
+    const countFilter = filters => filters.tags.size + filters.albums.size + Number(Boolean(filters.from || filters.to));
+    const filteredPhotos = (filters = state.filter) => photos.filter(photo =>
+      (!filters.tags.size || photo.tags.some(id => filters.tags.has(id))) &&
+      (!filters.albums.size || filters.albums.has(photo.album)) &&
+      (!filters.from || photo.date >= filters.from) && (!filters.to || photo.date <= filters.to));
+    const dateText = date => new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'}).format(new Date(date));
+    const badge = (text, active = false) => `<span class="badge${active ? ' hatch' : ''}">${text}</span>`;
+
+    function head(platform, title, actions = '', back = 'gallery', subtitle = '') {
+      const left = title === '9x15' ? `<div class="wordmark"><svg class="brand-icon icon" aria-hidden="true"><use href="#landscape"/></svg>9×15</div>` :
+        `${btn(`go:${back}`, 'Back', {glyph: 'back', only: true})}<div><h2>${title}</h2>${subtitle ? `<div class="sub">${subtitle}</div>` : ''}</div>`;
+      return `<header class="head"><div class="head-start">${left}</div><div class="head-actions">${actions}</div></header>`;
+    }
+
+    function gallery(platform) {
+      const visible = filteredPhotos();
+      const active = countFilter(state.filter);
+      const filterButton = btn('go:filters', active ? `Filter · ${active}` : 'Filter', {glyph: 'filter', primary: true});
+      const dateButton = btn('date', 'Date', {glyph: 'calendar', only: platform === 'android'});
+      const settingsButton = btn('go:library', 'Library settings', {glyph: 'settings', only: true});
+      const selectButton = btn('select', state.select ? 'Done' : 'Select');
+      const rail = platform === 'desktop' ? `<aside class="rail"><div class="marker">Collection</div><h3>My photos</h3>
+        <div class="path">${folder(platform)}</div>${btn('go:library', 'Library settings', {glyph: 'settings'})}
+        <div class="marker">Active filters</div><span class="rail-filter">${active ? `${active} applied` : 'All photos'}</span></aside>` : '';
+      const groups = albums.map(([key, month]) => {
+        const group = visible.filter(photo => photo.album === key);
+        if (!group.length) return '';
+        return `<div class="month"><b>${month} 2026</b><span class="marker">${group.length} photos</span></div>
+          <div class="photos">${group.map(photo => `<button class="photo${state.chosen.has(photo.index) ? ' selected' : ''}" data-action="photo:${photo.index}"
+          aria-label="${photo.label}, ${dateText(photo.date)}" ${state.select ? `aria-pressed="${state.chosen.has(photo.index)}"` : ''}>
+          <img src="${photo.src}" alt="">${state.select ? `<span class="photo-check" aria-hidden="true">${state.chosen.has(photo.index) ? '✓' : ''}</span>` : ''}</button>`).join('')}</div>`;
+      }).join('');
+      const bottom = state.select ? `<footer class="action-bar selection-bar"><div class="selection-start"><strong>${state.chosen.size} selected</strong>${btn('all', 'Select all')}${btn('none', 'Clear')}</div><div class="head-actions">${btn('copy', 'Copy', {glyph:'copy', disabled:!state.chosen.size})}${btn('share', 'Share', {disabled:!state.chosen.size, primary:true})}</div></footer>` : '';
+      return `${head(platform, '9x15', `${dateButton}${filterButton}${settingsButton}`)}<div class="screen-content"><div class="gallery">${rail}
+        <div class="grid-content"><div class="gallery-intro"><div><h3>Photo library</h3><div class="path">${visible.length} ${visible.length === 1 ? 'photo' : 'photos'}</div></div>
+        <div class="chips">${active ? btn('reset', 'Reset filters') : ''}${selectButton}</div></div>
+        ${groups || '<p class="filter-summary">No photos match these filters.</p>'}</div></div></div>${bottom}`;
+    }
+
+    function filterScreen(platform) {
+      const draft = state.draft;
+      const tab = state.filterTab;
+      const searchLabel = tab === 'tags' ? 'Search tags' : 'Search albums';
+      const tree = tab === 'tags' ? tags : albumTree;
+      const selection = tab === 'tags' ? draft.tags : draft.albums;
+      const rows = tree.map(([id, label, parent, path = '']) => {
+        const sub = children(tree, id);
+        const checked = selection.has(id);
+        const mixed = sub.length && (checked ? sub.some(child => !selection.has(child)) : sub.some(child => selection.has(child)));
+        return `<label class="tree-row" style="--depth:${parent ? 1 : 0}" data-search="${label.toLowerCase()} ${path}" data-id="${id}" data-parent="${parent || ''}">
+          <span><input type="checkbox" data-input="${tab}" value="${id}" ${checked ? 'checked' : ''} ${mixed ? 'data-mixed' : ''}>${label}</span>${path ? `<span class="path">${path}</span>` : sub.length ? `<span class="marker">${sub.length}</span>` : ''}</label>`;
+      }).join('');
+      const dates = `<div class="date-fields"><label>From<input type="date" aria-label="From" data-input="from" value="${draft.from}"></label><label>To<input type="date" aria-label="To" data-input="to" value="${draft.to}"></label></div>`;
+      const inside = tab === 'dates' ? dates : `<label class="search">${icon('search')}<input type="search" data-input="search" aria-label="${searchLabel}" value="${escapeHTML(state.search)}" placeholder="${searchLabel}"></label>${rows}<p data-search-empty class="filter-summary" hidden>No matches.</p>`;
+      return `${head(platform, 'Filters', btn('clear-filters', 'Clear all'))}<div class="screen-content"><div class="filters"><div class="filter-main">
+        <div class="filter-tabs" aria-label="Filter category">${[['tags','Tags'],['albums','Albums'],['dates','Dates']].map(([id,label]) => `<button class="filter-tab${tab === id ? ' active' : ''}" aria-pressed="${tab === id}" data-action="tab:${id}">${label}</button>`).join('')}</div>${inside}
+        </div>${platform === 'desktop' ? `<aside class="filter-side"><div class="marker">Selection preview</div><h3>${filteredPhotos(draft).length} matching photos</h3>
+        <div class="chips">${badge(`${draft.tags.size} tags`)}${badge(`${draft.albums.size} albums`)}${draft.from || draft.to ? badge('Date range') : ''}</div><p class="filter-summary">Selecting a parent tag or album also selects its descendants.</p></aside>` : ''}</div></div>
+        <footer class="action-bar"><strong data-match-count>${filteredPhotos(draft).length} photos</strong>${btn('apply', 'Show results', {primary: true})}</footer>`;
+    }
+
+    function viewer(platform) {
+      const visible = state.viewerPhotos;
+      const photo = visible.find(item => item.index === state.photo) || visible[0];
+      if (!photo) return `${head(platform, 'Viewer')}<div class="screen-content empty-layout"><div class="empty-card"><h3>No matching photos</h3>${btn('go:gallery', 'Back to gallery')}</div></div>`;
+      const index = visible.indexOf(photo);
+      const navigation = `<div class="viewer-arrows">${btn('previous', 'Previous photo', {glyph: 'left', only:true, disabled:index === 0})}${btn('next', 'Next photo', {glyph: 'right', only:true, disabled:index === visible.length - 1})}</div>`;
+      const tagRows = tags.map(([id, label, parent]) => `<label class="tree-row" style="--depth:${parent ? 1 : 0}"><span><input type="checkbox" data-input="viewer-tag" value="${id}" ${photo.tags.includes(id) ? 'checked' : ''}>${label}</span></label>`).join('');
+      return `${head(platform, photo.filename, btn('share', 'Share', {glyph:'share', primary:true}), 'gallery', `${index + 1} / ${visible.length}`)}
+        <div class="screen-content viewer${state.fullscreen ? ' full-view' : ''}"><div class="image-stage"><img class="viewer-image${state.zoom > 1 ? ' zoomed' : ''}" draggable="false" alt="${photo.label}" src="${photo.src}">${navigation}</div>
+        ${state.fullscreen ? '' : `<aside class="viewer-tags"><h3>Photo tags</h3><p>Saves immediately. Concurrent Syncthing edits can conflict.</p><p role="status">${state.tagMessage}</p>${tagRows}</aside>`}</div>
+        <footer class="action-bar"><strong>${state.zoom * 100}%</strong><div class="head-actions">${btn('zoom-out', '−', {disabled:state.zoom === 1})}${btn('fit', 'Fit')}${btn('zoom-in', '+', {disabled:state.zoom === 3})}${btn('fullscreen', state.fullscreen ? 'Exit full screen' : 'Full screen', {glyph:'fullscreen',only:true})}</div></footer>`;
+    }
+
+    function library(platform) {
+      const desktop = platform === 'desktop';
+      const warning = '<p class="notice">This scan adds new photos to the digiKam database. If 9x15 and desktop digiKam both change the database before syncing finishes, Syncthing may create a conflict copy. Changes from the two copies are not merged.</p>';
+      const scanLabel = {idle: '', running: 'Scanning for new photos…', done: 'No new photos found. (Demo)'}[state.scan];
+      return `${head(platform, 'Library settings')}<div class="screen-content"><div class="settings">
+        <section class="setting-row"><h3>Root folder</h3><div class="path">${folder(platform)}</div>${btn('choose', 'Change folder', {glyph:'folder', primary:true})}</section>
+        <section class="setting-row"><h3>digiKam library</h3>${badge('digikam4.db')}${desktop ? ` ${badge('TAG WRITES ONLY', true)}` : ''}
+        <div class="stats"><div><b>${photos.length}</b>Photos</div><div><b>${albumTree.length}</b>Albums</div><div><b>${tags.length}</b>Tags</div></div></section>
+        ${desktop ? '<section class="setting-row"><h3>Catalog access</h3><p>Browsing reads the database. Viewer tag controls save assignments to the catalog. Ubuntu does not scan for new files.</p></section>' :
+        `<section class="setting-row"><h3>New photo scan</h3><label><input type="checkbox" data-input="scan" ${state.autoScan ? 'checked' : ''}>Scan for new photos at startup</label>${warning}
+        ${btn('scan', 'Scan for new photos now', {disabled:state.scan === 'running'})}${warning}${scanLabel ? `<p role="status">${scanLabel}</p>` : ''}</section>`}</div></div>`;
+    }
+
+    function setup(platform) {
+      const desktop = platform === 'desktop';
+      const copy = {
+        welcome: ['folder', 'Open a digiKam library', `Choose a folder containing digikam4.db and your photos.${desktop ? '' : ' Android will ask for folder access.'}`, 'Choose folder', 'choose'],
+        loading: ['folder', 'Loading library…', 'Reading the catalog and preparing thumbnails.', 'Show demo library', 'go:gallery'],
+        missing: ['warn', 'digikam4.db was not found', 'Check that the selected folder contains a digiKam catalog, then choose it again.', 'Choose another folder', 'choose'],
+        empty: ['landscape', 'No photos in this library', 'The catalog opened successfully, but it contains no photos.', 'Change folder', 'choose'],
+        denied: ['warn', desktop ? 'Folder cannot be read' : 'Folder access is required', desktop ? 'Choose a folder you can read.' : 'Choose the library folder again and allow Android to access it.', 'Choose folder', 'choose'],
+      }[state.setup];
+      const error = ['missing','denied'].includes(state.setup);
+      return `${head(platform, '9x15')}<div class="screen-content empty-layout"><div class="empty-card${error ? ' error' : ''}">${icon(copy[0])}
+        <h3>${copy[1]}</h3><p>${copy[2]}</p>${btn(copy[4], copy[3], {primary:true})}</div></div>`;
+    }
+
+    function dialog(platform) {
+      const kind = state.dialog?.kind;
+      if (!kind || state.dialog.platform !== platform) return '';
+      const desktop = platform === 'desktop';
+      const viewerPick = state.screen === 'viewer';
+      const count = viewerPick ? 1 : state.chosen.size;
+      const dialogs = {
+        choose: ['Choose library folder', 'Preview of the system folder picker.', btn('confirm-folder', 'Use demo folder', {glyph:'folder',primary:true})],
+        copy: ['Choose copy destination', `Preview: copy ${count} ${count === 1 ? 'photo' : 'photos'} to a folder you select.`, btn('confirm-copy', 'Copy here', {glyph:'copy',primary:true})],
+        share: desktop ? ['System sharing unavailable', 'Open the folder containing the selected files to share them outside 9x15.', btn('confirm-share', 'Open containing folder', {glyph:'folder',primary:true})] :
+          ['Share photos', `Preview of the Android share sheet for ${count} ${count === 1 ? 'photo' : 'photos'}.`, btn('confirm-share', 'Choose app', {glyph:'share',primary:true})],
+      };
+      const [title, text, action] = dialogs[kind];
+      return `<div class="sheet-wrap"><div class="empty-card" role="dialog" aria-label="${title}"><h3>${title}</h3><p>${text}</p><div class="head-actions">${btn('dismiss', 'Cancel')}${action}</div></div></div>`;
+    }
+
+    function updateSearchRows() {
+      const search = state.search.trim().toLowerCase();
+      for (const frame of Object.values(elements)) {
+        const rows = [...frame.querySelectorAll('[data-search]')];
+        const matches = rows.filter(row => row.dataset.search.includes(search));
+        const ids = new Set(matches.map(row => row.dataset.id).filter(Boolean));
+        const parents = new Set(matches.map(row => row.dataset.parent).filter(Boolean));
+        rows.forEach(row => { row.hidden = !(matches.includes(row) || ids.has(row.dataset.parent) || parents.has(row.dataset.id)); });
+        const empty = frame.querySelector('[data-search-empty]');
+        if (empty) empty.hidden = matches.length > 0;
+      }
+    }
+
+    function paintZoom() {
+      document.querySelectorAll('.viewer-image').forEach(image => {
+        image.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.zoom})`;
+      });
+    }
+
+    function render() {
+      document.getElementById('sections').innerHTML = Object.entries(screens).map(([id, [label]], index) =>
+        `<button data-action="go:${id}" ${state.screen === id ? 'aria-current="page"' : ''}>0${index + 1} · ${label}</button>`).join('');
+      const picker = document.getElementById('state-picker');
+      picker.hidden = state.screen !== 'setup';
+      picker.innerHTML = Object.entries(setupStates).map(([id, label]) => `<button data-action="setup:${id}" aria-pressed="${state.setup === id}">${label}</button>`).join('');
+      const renderScreen = {gallery, filters:filterScreen, viewer, library, setup}[state.screen];
+      for (const [platform, frame] of Object.entries(elements)) {
+        frame.innerHTML = renderScreen(platform) + dialog(platform) + (state.toast?.platform === platform ? `<div class="toast" role="status">${state.toast.text}</div>` : '');
+      }
+      document.getElementById('desktop-caption').textContent = screens[state.screen][1];
+      document.getElementById('android-caption').textContent = screens[state.screen][2];
+      document.querySelectorAll('[data-mixed]').forEach(input => { input.indeterminate = true; });
+      updateSearchRows();
+      paintZoom();
+    }
+
+    function go(screen, tab = 'tags') {
+      if (screen === 'filters' && state.screen !== 'filters') {
+        state.draft = {...state.filter, tags: new Set(state.filter.tags), albums: new Set(state.filter.albums)};
+        state.filterTab = tab;
+        state.search = '';
+      }
+      if (screen === 'viewer') { state.viewerPhotos = filteredPhotos(); state.zoom = 1; state.pan = {x:0,y:0}; state.fullscreen = false; state.tagMessage = ''; }
+      state.screen = screen;
+      state.toast = null;
+      state.dialog = null;
+    }
+
+    function showToast(platform, text) {
+      const toast = state.toast = {platform, text};
+      window.setTimeout(() => { if (state.toast === toast) { state.toast = null; document.querySelector('.toast')?.remove(); } }, 2200);
+    }
+
+    document.addEventListener('click', event => {
+      const control = event.target.closest('[data-action]');
+      if (!control || control.disabled) return;
+      const [action, value] = control.dataset.action.split(':');
+      const platform = control.closest('.screen')?.id;
+      switch (action) {
+        case 'go': go(value); break;
+        case 'date': go('filters', 'dates'); break;
+        case 'setup': state.setup = value; break;
+        case 'tab': state.filterTab = value; state.search = ''; break;
+        case 'clear-filters': state.draft = cleanFilter(); break;
+        case 'apply': state.filter = state.draft; state.chosen.clear(); go('gallery'); break;
+        case 'reset': state.filter = cleanFilter(); state.chosen.clear(); break;
+        case 'select': state.select = !state.select; state.chosen.clear(); break;
+        case 'all': state.chosen = new Set(filteredPhotos().map(photo => photo.index)); break;
+        case 'none': state.chosen.clear(); break;
+        case 'photo': {
+          const index = Number(value);
+          if (state.select) state.chosen.has(index) ? state.chosen.delete(index) : state.chosen.add(index);
+          else { state.photo = index; go('viewer'); }
+          break;
+        }
+        case 'previous': case 'next': {
+          const visible = state.viewerPhotos;
+          const index = Math.max(0, visible.findIndex(photo => photo.index === state.photo));
+          const target = visible[index + (action === 'previous' ? -1 : 1)];
+          if (target) { state.photo = target.index; state.zoom = 1; state.pan = {x:0,y:0}; state.tagMessage = ''; }
+          break;
+        }
+        case 'zoom-in': state.zoom = Math.min(3, state.zoom + .5); break;
+        case 'zoom-out': state.zoom = Math.max(1, state.zoom - .5); if (state.zoom === 1) state.pan = {x:0,y:0}; break;
+        case 'fit': state.zoom = 1; state.pan = {x:0,y:0}; break;
+        case 'fullscreen': state.fullscreen = !state.fullscreen; state.pan = {x:0,y:0}; break;
+        case 'choose': case 'copy': case 'share': state.dialog = {kind:action, platform}; break;
+        case 'dismiss': state.dialog = null; break;
+        case 'confirm-folder': go('gallery'); break;
+        case 'confirm-copy': state.dialog = null; showToast(platform, 'Demo: no files were copied.'); break;
+        case 'confirm-share': state.dialog = null; showToast(platform, 'Demo: no system action was executed.'); break;
+        case 'scan': {
+          state.scan = 'running';
+          window.setTimeout(() => { state.scan = 'done'; if (state.screen === 'library') render(); }, 750);
+          break;
+        }
+        default: return;
+      }
+      render();
+      const parent = platform ? elements[platform] : document.getElementById('sections');
+      [...parent.querySelectorAll('[data-action]')].find(button => button.dataset.action === control.dataset.action && !button.disabled)?.focus({preventScroll:true});
+    });
+
+    document.addEventListener('input', event => {
+      const input = event.target;
+      const type = input.dataset.input;
+      if (type === 'search') {
+        state.search = input.value;
+        document.querySelectorAll('[data-input="search"]').forEach(other => { if (other !== input) other.value = input.value; });
+        updateSearchRows();
+      }
+    });
+
+    document.addEventListener('change', event => {
+      const input = event.target;
+      const type = input.dataset.input;
+      if (type === 'viewer-tag') {
+        const photo = state.viewerPhotos.find(item => item.index === state.photo) || state.viewerPhotos[0];
+        if (!photo) return;
+        photo.tags = input.checked ? [...new Set([...photo.tags, input.value])] : photo.tags.filter(id => id !== input.value);
+        state.tagMessage = 'Assignment saved in this demo.';
+      } else if (type === 'tags' || type === 'albums') {
+        const tree = type === 'tags' ? tags : albumTree;
+        const selection = state.draft[type];
+        for (const id of [input.value, ...children(tree, input.value)]) input.checked ? selection.add(id) : selection.delete(id);
+      }
+      else if (type === 'from' || type === 'to') state.draft[type] = input.value;
+      else if (type === 'scan') state.autoScan = input.checked;
+      else return;
+      const platform = input.closest('.screen').id;
+      render();
+      [...elements[platform].querySelectorAll('[data-input]')].find(other => other.dataset.input === type &&
+        (!['tags','albums','viewer-tag'].includes(type) || other.value === input.value))?.focus({preventScroll:true});
+    });
+
+    let drag;
+    document.addEventListener('pointerdown', event => {
+      const image = event.target.closest('.viewer-image.zoomed');
+      if (!image) return;
+      image.setPointerCapture(event.pointerId);
+      drag = {pointer:event.pointerId, x:event.clientX - state.pan.x, y:event.clientY - state.pan.y, bounds:image.parentElement.getBoundingClientRect()};
+    });
+    document.addEventListener('pointermove', event => {
+      if (drag?.pointer !== event.pointerId) return;
+      const x = drag.bounds.width * (state.zoom - 1) / 2;
+      const y = drag.bounds.height * (state.zoom - 1) / 2;
+      state.pan = {x:Math.max(-x, Math.min(x, event.clientX - drag.x)), y:Math.max(-y, Math.min(y, event.clientY - drag.y))};
+      paintZoom();
+    });
+    for (const type of ['pointerup','pointercancel']) document.addEventListener(type, () => { drag = null; });
+
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && state.dialog) { state.dialog = null; render(); return; }
+      if (state.screen !== 'viewer' || state.dialog) return;
+      if (event.key === 'Escape' && state.fullscreen) { state.fullscreen = false; state.pan = {x:0,y:0}; render(); return; }
+      const action = {ArrowLeft:'previous',ArrowRight:'next'}[event.key];
+      if (action) {
+        event.preventDefault();
+        document.querySelector(`[data-action="${action}"]:not(:disabled)`)?.click();
+      }
+    });
+
+    document.getElementById('credits').innerHTML = media.map(([, , , , , author, id]) => `<li><a href="https://unsplash.com/photos/${id}">${author} · Unsplash</a></li>`).join('');
+    render();
+  </script>
+</body>
+</html>

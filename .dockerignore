@@ -1,0 +1,13 @@
+**
+!build.gradle.kts
+!settings.gradle.kts
+!gradle.properties
+!gradlew
+!gradle/
+!gradle/**
+!composeApp/
+!composeApp/build.gradle.kts
+!composeApp/src/
+!composeApp/src/**
+!docker/
+!docker/deb.Dockerfile
