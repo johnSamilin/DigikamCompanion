@@ -58,27 +58,35 @@ class DigikamLibrary(private val context: Context) {
         queryPhotos(database, tagIds, emptySet())
     } ?: emptyList()
 
-    fun loadTags(): List<Tag> = openDatabase { database ->
-        buildList {
-            database.rawQuery(
-                "SELECT id, pid, name FROM Tags WHERE id != 0 ORDER BY name",
-                null,
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    add(Tag(cursor.getLong(0), cursor.takeIf { !it.isNull(1) }?.getLong(1), cursor.getString(2)))
-                }
+    fun loadTags(): List<Tag> = openDatabase(preferDirect = true, block = ::queryTags) ?: emptyList()
+
+    private fun queryTags(database: SQLiteDatabase): List<Tag> = buildList {
+        database.rawQuery("SELECT id, pid, name FROM Tags WHERE id != 0 ORDER BY name", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                add(Tag(cursor.getLong(0), cursor.takeIf { !it.isNull(1) }?.getLong(1), cursor.getString(2)))
             }
         }
-    } ?: emptyList()
+    }
+
+    internal fun saveTag(tagId: Long?, parentId: Long, name: String): Tag = withWritableDatabase { database ->
+        val tags = queryTags(database)
+        val cleanName = TagTree(tags).validateEdit(tagId, parentId, name)
+        val original = tags.find { it.id == tagId }
+        val values = ContentValues().apply {
+            put("name", cleanName)
+            if (original == null || (original.parentId ?: 0L) != parentId) put("pid", parentId)
+        }
+        // digiKam's SQLite triggers maintain the ancestor index (TagsTree).
+        val savedId = if (tagId == null) {
+            database.insertOrThrow("Tags", null, values)
+        } else {
+            database.update("Tags", values, "id = ?", arrayOf(tagId.toString()))
+            tagId
+        }
+        Tag(savedId, if (values.containsKey("pid")) parentId else original?.parentId, cleanName)
+    }
 
     fun loadPhotoTags(paths: List<String>): PhotoTagSelection = requireNotNull(openDatabase(preferDirect = true) { database ->
-        val tags = buildList {
-            database.rawQuery("SELECT id, pid, name FROM Tags WHERE id != 0 ORDER BY name", null).use { cursor ->
-                while (cursor.moveToNext()) {
-                    add(Tag(cursor.getLong(0), cursor.takeIf { !it.isNull(1) }?.getLong(1), cursor.getString(2)))
-                }
-            }
-        }
         val tagsByPhoto = paths.distinct().associateWith { path ->
             val imageId = imageIdForPath(database, path)
             buildSet {
@@ -87,32 +95,55 @@ class DigikamLibrary(private val context: Context) {
                 }
             }
         }
-        PhotoTagSelection(tags, tagsByPhoto)
+        PhotoTagSelection(queryTags(database), tagsByPhoto)
     }) { "digikam4.db was not found" }
 
     internal fun updatePhotoTags(paths: List<String>, changes: PhotoTags.Changes) {
         if (paths.isEmpty() || (changes.added.isEmpty() && changes.removed.isEmpty())) return
         withWritableDatabase { database ->
-            database.beginTransaction()
-            try {
-                val imageIds = paths.distinct().map { imageIdForPath(database, it) }
-                imageIds.forEach { imageId ->
-                    changes.removed.forEach { tagId ->
-                        database.delete("ImageTags", "imageid = ? AND tagid = ?", arrayOf(imageId.toString(), tagId.toString()))
+            val imageIds = paths.distinct().map { imageIdForPath(database, it) }
+            val hasFaceRegions = changes.removed.isNotEmpty() && DigikamFaceTags.hasRegionsTable(database)
+            val tags = TagTree(queryTags(database)).rows.associateBy { it.tag.id }
+            check(changes.added.all { it in tags }) { "A selected tag is no longer available." }
+            imageIds.forEach { imageId ->
+                changes.removed.forEach { tagId ->
+                    check(!hasFaceRegions || !DigikamFaceTags.hasConfirmedFace(database, imageId, tagId)) {
+                        "Remove the face mark for ${tags[tagId]?.tag?.name ?: "this tag"} before removing its photo tag."
                     }
-                    changes.added.forEach { tagId ->
-                        database.execSQL(
-                            "INSERT INTO ImageTags (imageid, tagid) SELECT ?, ? WHERE NOT EXISTS " +
-                                "(SELECT 1 FROM ImageTags WHERE imageid = ? AND tagid = ?)",
-                            arrayOf(imageId, tagId, imageId, tagId),
-                        )
-                    }
+                    database.delete("ImageTags", "imageid = ? AND tagid = ?", arrayOf(imageId.toString(), tagId.toString()))
                 }
-                database.setTransactionSuccessful()
-            } finally {
-                database.endTransaction()
+                changes.added.forEach { tagId -> assignImageTag(database, imageId, tagId) }
             }
         }
+    }
+
+    internal fun loadFaces(path: String): FaceSelection = requireNotNull(openDatabase(preferDirect = true) { database ->
+        check(DigikamFaceTags.hasRegionsTable(database)) { "This digiKam database does not support face marks." }
+        FaceSelection(
+            queryTags(database), DigikamFaceTags.load(database, imageIdForPath(database, path)),
+            DigikamFaceTags.specialTagIds(database),
+        )
+    }) { "digikam4.db was not found" }
+
+    internal fun updateFace(path: String, region: FaceRegion, previous: FaceMark?, tagId: Long?) {
+        withWritableDatabase { database ->
+            val imageId = imageIdForPath(database, path)
+            val tag = tagId?.let { id ->
+                val row = TagTree(queryTags(database)).rows.find { it.tag.id == id }
+                require(row != null && id !in DigikamFaceTags.specialTagIds(database)) { "Choose a valid face tag." }
+                row.tag
+            }
+            DigikamFaceTags.update(database, imageId, region, previous, tag)
+            tag?.let { assignImageTag(database, imageId, it.id) }
+        }
+    }
+
+    private fun assignImageTag(database: SQLiteDatabase, imageId: Long, tagId: Long) {
+        database.execSQL(
+            "INSERT INTO ImageTags (imageid, tagid) SELECT ?, ? WHERE NOT EXISTS " +
+                "(SELECT 1 FROM ImageTags WHERE imageid = ? AND tagid = ?)",
+            arrayOf(imageId, tagId, imageId, tagId),
+        )
     }
 
     private fun imageIdForPath(database: SQLiteDatabase, path: String): Long {
@@ -226,18 +257,26 @@ class DigikamLibrary(private val context: Context) {
     private fun findLibraryDatabase(tree: Uri?): DatabaseFile? = tree?.let(::findDatabaseInTree)
         ?: findDatabaseInDirectory(Environment.getExternalStorageDirectory())
 
-    private fun withWritableDatabase(block: (SQLiteDatabase) -> Unit) {
+    private fun <T> withWritableDatabase(block: (SQLiteDatabase) -> T): T = synchronized(writeLock) {
         val databaseFile = findDatabaseInDirectory(AppSettings.rootFolder(context))
             ?: AppSettings.rootFolderUri(context)?.let(::findDatabaseInTree)
             ?: findDatabaseInDirectory(Environment.getExternalStorageDirectory())
             ?: error("digikam4.db was not found")
         databaseFile.use { file ->
-            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use(block)
+            val result = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+                database.beginTransaction()
+                try {
+                    block(database).also { database.setTransactionSuccessful() }
+                } finally {
+                    database.endTransaction()
+                }
+            }
             if (file is CachedDatabaseFile) {
                 requireNotNull(context.contentResolver.openOutputStream(file.sourceUri, "wt")) {
                     "Cannot write to the selected database"
                 }.use { output -> File(file.path).inputStream().use { it.copyTo(output) } }
             }
+            result
         }
     }
 
@@ -329,10 +368,11 @@ class DigikamLibrary(private val context: Context) {
             cursor.getInt(0)
         }
 
-    private fun findDatabaseInDirectory(root: File): DatabaseFile? = root
-        .walkTopDown()
-        .firstOrNull { it.isFile && it.name == DATABASE_NAME }
-        ?.let(::DirectDatabaseFile)
+    private fun findDatabaseInDirectory(root: File): DatabaseFile? {
+        val database = root.resolve(DATABASE_NAME).takeIf(File::isFile)
+            ?: root.walkTopDown().firstOrNull { it.isFile && it.name == DATABASE_NAME }
+        return database?.let(::DirectDatabaseFile)
+    }
 
     private fun findDatabaseInTree(treeUri: Uri): DatabaseFile? {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -396,6 +436,7 @@ class DigikamLibrary(private val context: Context) {
     )
     data class Tag(val id: Long, val parentId: Long?, val name: String)
     data class PhotoTagSelection(val tags: List<Tag>, val tagsByPhoto: Map<String, Set<Long>>)
+    internal data class FaceSelection(val tags: List<Tag>, val marks: List<FaceMark>, val specialTagIds: Set<Long>)
     data class Album(val id: Long, val rootId: Long, val relativePath: String)
 
     private interface DatabaseFile : AutoCloseable {
@@ -420,6 +461,7 @@ class DigikamLibrary(private val context: Context) {
         const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
         const val DATABASE_NAME = "digikam4.db"
         const val THUMBNAIL_DATABASE_NAME = "thumbnails-digikam.db"
+        val writeLock = Any()
         val PROJECTION = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,

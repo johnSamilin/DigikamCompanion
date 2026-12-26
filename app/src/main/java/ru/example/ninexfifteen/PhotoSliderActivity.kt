@@ -27,6 +27,10 @@ class PhotoSliderActivity : Activity() {
     private lateinit var detailsPanel: LinearLayout
     private lateinit var pathView: TextView
     private lateinit var tagsView: TextView
+    private lateinit var sliderAdapter: SliderAdapter
+    private lateinit var faceBar: LinearLayout
+    private lateinit var faceHint: TextView
+    private lateinit var markFacesButton: Button
     private lateinit var openWithButton: Button
     private lateinit var shareButton: Button
     private lateinit var makeAnotherButton: Button
@@ -36,6 +40,8 @@ class PhotoSliderActivity : Activity() {
     private var hiddenPanelOffset = 0f
     private var panelIsVisible = false
     private var tagLoadGeneration = 0
+    private var faceLoadGeneration = 0
+    private var faceMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,16 +52,25 @@ class PhotoSliderActivity : Activity() {
             return
         }
 
-        val initialPosition = intent.getIntExtra(EXTRA_POSITION, 0).coerceIn(0, photos.lastIndex)
+        val initialPosition = (savedInstanceState?.getInt(EXTRA_POSITION) ?: intent.getIntExtra(EXTRA_POSITION, 0))
+            .coerceIn(0, photos.lastIndex)
+        faceMode = savedInstanceState?.getBoolean(FACE_MODE) == true
+        sliderAdapter = SliderAdapter(photos, ::editFace)
         val slider = ViewPager2(this).apply {
-            adapter = SliderAdapter(photos)
+            adapter = sliderAdapter
             setCurrentItem(initialPosition, false)
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-                override fun onPageSelected(position: Int) = showPhotoPath(position)
+                override fun onPageSelected(position: Int) {
+                    post { if (currentItem == position && position != currentPhotoPosition) showPhotoPath(position) }
+                }
             })
         }
         val root = FrameLayout(this).apply {
             addView(slider, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            faceBar = createFaceBar()
+            addView(faceBar, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP,
+            ))
         }
         detailsPanel = createDetailsPanel().also { panel ->
             root.addView(panel, FrameLayout.LayoutParams(
@@ -75,6 +90,28 @@ class PhotoSliderActivity : Activity() {
         }
         setContentView(root)
         showPhotoPath(initialPosition)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(EXTRA_POSITION, currentPhotoPosition)
+        outState.putBoolean(FACE_MODE, faceMode)
+    }
+
+    private fun createFaceBar() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+        PunkStyle.panel(this)
+        faceHint = TextView(context).apply {
+            setPadding(dp(12), dp(4), dp(8), dp(4))
+            PunkStyle.label(this)
+        }
+        addView(faceHint, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(Button(context).apply {
+            text = "Done"
+            PunkStyle.button(this)
+            setOnClickListener { setFaceMode(false) }
+        })
     }
 
     private fun createDetailsPanel() = LinearLayout(this).apply {
@@ -139,6 +176,19 @@ class PhotoSliderActivity : Activity() {
                 }
             }
         }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins(dp(16), 0, dp(16), dp(8)) })
+
+        markFacesButton = Button(this@PhotoSliderActivity).apply {
+            text = "Mark faces"
+            PunkStyle.button(this)
+            setOnClickListener {
+                setFaceMode(true)
+                showDetailsPanel(false)
+            }
+        }
+        content.addView(markFacesButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { setMargins(dp(16), 0, dp(16), dp(8)) })
@@ -209,21 +259,77 @@ class PhotoSliderActivity : Activity() {
         }
 
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-            panelIsVisible = detailsPanel.translationY < hiddenPanelOffset / 2
-            detailsPanel.animate()
-                .translationY(if (panelIsVisible) 0f else hiddenPanelOffset)
-                .setDuration(PANEL_ANIMATION_DURATION_MS)
-                .start()
+            showDetailsPanel(detailsPanel.translationY < hiddenPanelOffset / 2)
             true
         }
 
         else -> false
     }
 
+    private fun showDetailsPanel(visible: Boolean) {
+        panelIsVisible = visible
+        detailsPanel.animate()
+            .translationY(if (visible) 0f else hiddenPanelOffset)
+            .setDuration(PANEL_ANIMATION_DURATION_MS)
+            .start()
+    }
+
     private fun showPhotoPath(position: Int) {
         currentPhotoPosition = position
         pathView.text = photos[position]
         showPhotoTags(position)
+        if (faceMode) showFaces(position)
+    }
+
+    private fun setFaceMode(enabled: Boolean) {
+        faceMode = enabled
+        markFacesButton.isEnabled = !enabled
+        if (enabled) {
+            showFaces(currentPhotoPosition)
+        } else {
+            faceLoadGeneration++
+            faceBar.visibility = View.GONE
+            sliderAdapter.setFaceSelection(null, null)
+        }
+    }
+
+    private fun showFaces(position: Int) {
+        val generation = ++faceLoadGeneration
+        val path = photos[position]
+        markFacesButton.isEnabled = false
+        faceBar.visibility = View.VISIBLE
+        faceHint.text = "Loading faces…"
+        sliderAdapter.setFaceSelection(null, null)
+        TagDialogs.run(this, { loadFaces(path) }) { result ->
+            if (generation != faceLoadGeneration) return@run
+            result.onSuccess {
+                faceHint.text = "Tap a face to mark it. Tap a frame to edit."
+                sliderAdapter.setFaceSelection(position, it)
+            }.onFailure {
+                faceHint.text = "Unable to load faces: ${it.message}"
+            }
+        }
+    }
+
+    private fun editFace(
+        position: Int,
+        faces: DigikamLibrary.FaceSelection,
+        region: FaceRegion,
+        previous: FaceMark?,
+        clearDraft: () -> Unit,
+    ) {
+        if (!faceMode || position != currentPhotoPosition) {
+            clearDraft()
+            return
+        }
+        PhotoFaceEditor.open(this, photos[position], faces, region, previous) { changed ->
+            clearDraft()
+            if (changed && !isDestroyed && !isFinishing) {
+                setResult(RESULT_OK)
+                showPhotoTags(currentPhotoPosition)
+                if (faceMode) showFaces(currentPhotoPosition)
+            }
+        }
     }
 
     private fun showPhotoTags(position: Int) {
@@ -330,7 +436,21 @@ class PhotoSliderActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    private class SliderAdapter(private val paths: List<String>) : RecyclerView.Adapter<SliderViewHolder>() {
+    private class SliderAdapter(
+        private val paths: List<String>,
+        private val onFaceTap: (Int, DigikamLibrary.FaceSelection, FaceRegion, FaceMark?, () -> Unit) -> Unit,
+    ) : RecyclerView.Adapter<SliderViewHolder>() {
+        private var facePosition: Int? = null
+        private var faceSelection: DigikamLibrary.FaceSelection? = null
+
+        fun setFaceSelection(position: Int?, selection: DigikamLibrary.FaceSelection?) {
+            val previous = facePosition
+            facePosition = position
+            faceSelection = selection
+            previous?.let { notifyItemChanged(it, FACE_OVERLAY) }
+            if (position != previous) position?.let { notifyItemChanged(it, FACE_OVERLAY) }
+        }
+
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SliderViewHolder {
             val imageView = ZoomImageView(parent.context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
@@ -352,14 +472,28 @@ class PhotoSliderActivity : Activity() {
 
         override fun onBindViewHolder(holder: SliderViewHolder, position: Int) {
             val photo = File(paths[position])
-            holder.imageView.resetZoom()
-            holder.imageView.setImageDrawable(null)
-            holder.missingView.visibility = if (photo.isFile) {
-                holder.imageView.setImageURI(Uri.fromFile(photo))
-                android.view.View.GONE
+            holder.missingView.visibility = if (holder.imageView.showPhoto(photo)) {
+                View.GONE
             } else {
-                holder.missingView.text = "Photo not found\n${photo.path}"
-                android.view.View.VISIBLE
+                val message = if (photo.isFile) "Unable to open photo" else "Photo not found"
+                holder.missingView.text = "$message\n${photo.path}"
+                View.VISIBLE
+            }
+            bindFaces(holder, position)
+        }
+
+        override fun onBindViewHolder(holder: SliderViewHolder, position: Int, payloads: MutableList<Any>) {
+            if (FACE_OVERLAY in payloads) bindFaces(holder, position) else onBindViewHolder(holder, position)
+        }
+
+        private fun bindFaces(holder: SliderViewHolder, position: Int) {
+            val selection = faceSelection.takeIf { position == facePosition }
+            if (selection == null) {
+                holder.imageView.showFaces(null, null)
+            } else {
+                holder.imageView.showFaces(selection) { region, previous, clearDraft ->
+                    onFaceTap(position, selection, region, previous, clearDraft)
+                }
             }
         }
 
@@ -375,6 +509,8 @@ class PhotoSliderActivity : Activity() {
     companion object {
         internal const val EXTRA_SIMILAR_PHOTO = "similar_photo"
         private const val EXTRA_POSITION = "position"
+        private const val FACE_MODE = "face_mode"
+        private const val FACE_OVERLAY = "face_overlay"
         private const val GRAB_HEIGHT_DP = 30
         private const val PANEL_ANIMATION_DURATION_MS = 180L
         private const val PORTRAIT_PANEL_WIDTH_FRACTION = 0.9f

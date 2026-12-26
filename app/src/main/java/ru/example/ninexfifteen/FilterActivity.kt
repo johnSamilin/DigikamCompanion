@@ -1,5 +1,6 @@
 package ru.example.ninexfifteen
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -14,6 +15,7 @@ import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -31,6 +33,8 @@ class FilterActivity : FragmentActivity() {
     private lateinit var albumsView: RecyclerView
     private lateinit var statusView: TextView
     private lateinit var tabs: TabLayout
+    private var tagActions: LinearLayout? = null
+    private var tags = emptyList<DigikamLibrary.Tag>()
     private var filtersLoaded = false
     private var searchDraft: String? = null
     private var selectedTagIds = mutableSetOf<Long>()
@@ -71,7 +75,7 @@ class FilterActivity : FragmentActivity() {
         }
         val panels = buildList {
             tabs.addFilterTab(if (wallpaperTagsMode) "Tags for wallpapers" else "Tags")
-            add(searchContainer("Search tags", tagsView) { query ->
+            add(searchContainer("Search tags", tagsView, if (wallpaperTagsMode) null else createTagActions()) { query ->
                 tagAdapter?.updateQuery(query)?.let(tagsView::scrollToPosition)
             })
             if (!wallpaperTagsMode) {
@@ -185,23 +189,61 @@ class FilterActivity : FragmentActivity() {
                     statusView.text = "Unable to load filters: ${it.message}"
                     return@runOnUiThread
                 }
-                val tree = TagTree(tags)
-                selectedTagIds.removeAll(tree.systemTagIds)
-                saveSelectedTags()
-                childrenById = tree.rows.map(TagTree.Row::tag).groupBy(DigikamLibrary.Tag::parentId)
-                tagAdapter = TagAdapter(tree.rows, selectedTagIds, ::toggleTag)
-                tagsView.adapter = tagAdapter
+                showTags(tags)
                 if (!wallpaperTagsMode) {
                     childrenByAlbumId = albumChildren(albums)
                     albumAdapter = AlbumAdapter(flattenAlbums(albums), selectedAlbumIds, ::toggleAlbum)
                     albumsView.adapter = albumAdapter
                 }
                 filtersLoaded = true
+                tagActions?.visibility = View.VISIBLE
                 updateFilterStatus()
                 updateTabHighlights()
             }
         }.start()
     }
+
+    private fun showTags(newTags: List<DigikamLibrary.Tag>) {
+        tags = newTags
+        val tree = TagTree(tags)
+        selectedTagIds.removeAll(tree.systemTagIds)
+        saveSelectedTags()
+        childrenById = tree.rows.map(TagTree.Row::tag).groupBy(DigikamLibrary.Tag::parentId)
+        val existing = tagAdapter
+        if (existing == null) {
+            tagAdapter = TagAdapter(tree.rows, selectedTagIds, ::toggleTag).also { tagsView.adapter = it }
+        } else {
+            existing.updateTags(tree.rows)
+        }
+        updateTabHighlights()
+    }
+
+    private fun createTagActions() = LinearLayout(this).apply {
+        visibility = View.GONE
+        val onSaved: (DigikamLibrary.Tag) -> Unit = { tag ->
+            showTags((tags.filterNot { it.id == tag.id } + tag).sortedBy { it.name })
+        }
+        addView(Button(context).apply {
+            text = "New tag"
+            PunkStyle.button(this)
+            setOnClickListener { TagDialogs.edit(this@FilterActivity, tags, onSaved = onSaved) }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(Button(context).apply {
+            text = "Edit tag"
+            PunkStyle.button(this)
+            setOnClickListener {
+                val dialog = AlertDialog.Builder(this@FilterActivity)
+                    .setTitle("Choose a tag to edit")
+                    .setNegativeButton("Cancel", null)
+                    .create()
+                dialog.setView(TagPickerView(this@FilterActivity, tags, multiple = false, { false }, onClick = { id, _ ->
+                    dialog.dismiss()
+                    TagDialogs.edit(this@FilterActivity, tags, tags.first { it.id == id }, onSaved)
+                }))
+                TagDialogs.showPicker(dialog)
+            }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }.also { tagActions = it }
 
     private fun toggleTag(tag: DigikamLibrary.Tag) {
         val subtree = buildSet {
@@ -272,6 +314,7 @@ class FilterActivity : FragmentActivity() {
     private fun searchContainer(
         hint: String,
         list: RecyclerView,
+        actions: View? = null,
         onQueryChanged: (String) -> Unit,
     ): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -280,6 +323,7 @@ class FilterActivity : FragmentActivity() {
             PunkStyle.input(this)
         }
         addView(input, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        actions?.let { addView(it, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT) }
         addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         input.addTextChangedListener(object : TextWatcher {
             private var pendingSearch: Runnable? = null
@@ -298,11 +342,16 @@ class FilterActivity : FragmentActivity() {
     private data class TreeAlbum(val album: DigikamLibrary.Album, val depth: Int)
 
     private class TagAdapter(
-        private val tags: List<TagTree.Row>,
+        private var tags: List<TagTree.Row>,
         private val selectedTagIds: Set<Long>,
         private val onTagClick: (DigikamLibrary.Tag) -> Unit,
     ) : RecyclerView.Adapter<TagViewHolder>() {
         private var query = ""
+
+        fun updateTags(rows: List<TagTree.Row>) {
+            tags = rows
+            notifyDataSetChanged()
+        }
 
         fun updateQuery(value: String): Int? {
             query = value
